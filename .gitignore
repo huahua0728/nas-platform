@@ -1,0 +1,21 @@
+/backend/venv
+/backend/.idea
+.idea
+
+.history/
+.vscode/
+web/package-lock.json
+
+*.bat
+
+# 依赖目录
+node_modules/
+__pycache__/
+*.pyc
+
+# 本地数据库与日志
+backend/db.sqlite3
+backend/logs/
+
+# 环境配置(含数据库密码等敏感信息)
+backend/conf/env.py
