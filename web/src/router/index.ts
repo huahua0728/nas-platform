@@ -129,7 +129,7 @@ router.beforeEach(async (to, from, next) => {
             next('/login');
             NProgress.done();
         } else if (token && to.path === '/login' && userInfos.value.pwd_change_count>0) {
-            next('/home');
+            next('/nasTask');
             NProgress.done();
         }else if(token &&  frameOutRoutes.includes(to.path) ){
             next()

@@ -155,7 +155,7 @@ const onToRouteClick = (val: RouteItem,index) => {
       mittBus.emit('setSendClassicChildren', children[0]);
     }
   } else {
-    router.push('/home')
+    router.push('/nasTask')
   }
 };
 

@@ -119,9 +119,9 @@ export const handleMenu = (menuData: Array<any>) => {
             meta: {
                 title: 'message.router.home',
                 isLink: '',
-                isHide: false,
+                isHide: true,
                 isKeepAlive: true,
-                isAffix: true,
+                isAffix: false,
                 isIframe: false,
                 roles: ['admin'],
                 icon: 'iconfont icon-shouye'
