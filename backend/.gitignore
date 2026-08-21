@@ -90,6 +90,7 @@ ENV/
 .DS_Store
 **/migrations/*.py
 !**/migrations/__init__.py
+!**/plugins/nas/migrations/*.py
 *.pyc
 conf/*
 !conf/env.example.py
