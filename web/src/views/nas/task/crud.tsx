@@ -1,0 +1,176 @@
+import * as api from './api';
+import { dict, compute, UserPageQuery, AddReq, DelReq, EditReq, CreateCrudOptionsProps, CreateCrudOptionsRet } from '@fast-crud/fast-crud';
+import { ElMessage, ElMessageBox } from 'element-plus';
+
+// 任务状态字典
+export const statusDict = [
+	{ value: 'pending', label: '排队中', color: 'info' },
+	{ value: 'running', label: '运行中', color: 'primary' },
+	{ value: 'success', label: '成功', color: 'success' },
+	{ value: 'failed', label: '失败', color: 'danger' },
+	{ value: 'cancelled', label: '已取消', color: 'warning' },
+];
+
+export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOptionsProps): CreateCrudOptionsRet {
+	const pageRequest = async (query: UserPageQuery) => {
+		return await api.GetList(query);
+	};
+	const delRequest = async ({ row }: DelReq) => {
+		return await api.DelObj(row.id);
+	};
+
+	return {
+		crudOptions: {
+			request: {
+				pageRequest,
+				delRequest,
+			},
+			actionbar: {
+				buttons: {
+					add: { show: false },
+				},
+			},
+			rowHandle: {
+				fixed: 'right',
+				width: 240,
+				buttons: {
+					view: { show: false },
+					edit: { show: false },
+					remove: {
+						iconRight: 'Delete',
+						type: 'text',
+					},
+					submit: {
+						text: '提交',
+						type: 'text',
+						tooltip: { placement: 'top', content: '提交执行该任务' },
+						// 仅 排队/失败/已取消 状态可提交
+						show: compute((ctx: any) => ['pending', 'failed', 'cancelled'].includes(ctx.row.status)),
+						//@ts-ignore
+						click: async (ctx: any) => {
+							await api.SubmitTask(ctx.row.id);
+							ElMessage.success('任务已提交执行');
+							crudExpose!.doRefresh();
+						},
+					},
+					cancel: {
+						text: '取消',
+						type: 'text',
+						tooltip: { placement: 'top', content: '取消运行中的任务' },
+						// 仅 运行中 状态可取消
+						show: compute((ctx: any) => ['running'].includes(ctx.row.status)),
+						//@ts-ignore
+						click: async (ctx: any) => {
+							await ElMessageBox.confirm('确定要取消该任务吗?', '提示', { type: 'warning' });
+							await api.CancelTask(ctx.row.id);
+							ElMessage.success('任务已取消');
+							crudExpose!.doRefresh();
+						},
+					},
+					custom: {
+						text: '详情',
+						type: 'text',
+						tooltip: { placement: 'top', content: '查看训练详情与结果' },
+						//@ts-ignore
+						click: (ctx: any) => {
+							context!.openDetail(ctx.row);
+						},
+					},
+				},
+			},
+			columns: {
+				_index: {
+					title: '序号',
+					form: { show: false },
+					column: {
+						align: 'center',
+						width: '70px',
+						columnSetDisabled: true,
+						formatter: (context) => {
+							let index = context.index ?? 1;
+							let pagination = crudExpose!.crudBinding.value.pagination;
+							// @ts-ignore
+							return ((pagination.currentPage ?? 1) - 1) * pagination.pageSize + index + 1;
+						},
+					},
+				},
+				search: {
+					title: '关键词',
+					column: { show: false },
+					search: {
+						show: true,
+						component: { props: { clearable: true }, placeholder: '请输入任务名称' },
+					},
+					form: { show: false },
+				},
+				task_name: {
+					title: '任务名称',
+					search: { show: true },
+					type: 'input',
+					column: { minWidth: 160 },
+					form: { show: false },
+				},
+				algorithm_name: {
+					title: '算法',
+					type: 'text',
+					column: { minWidth: 100, align: 'center' },
+					form: { show: false },
+				},
+				dataset_name: {
+					title: '数据集',
+					type: 'text',
+					column: { minWidth: 100, align: 'center' },
+					form: { show: false },
+				},
+				status: {
+					title: '状态',
+					search: { show: true },
+					type: 'dict-select',
+					dict: dict({ data: statusDict }),
+					column: { minWidth: 90, align: 'center' },
+					form: { show: false },
+				},
+				progress: {
+					title: '进度',
+					type: 'text',
+					column: {
+						minWidth: 140,
+						component: {
+							name: 'el-progress',
+							props: {
+								percentage: (row: any) => Math.round(row.progress || 0),
+								status: (row: any) => (row.status === 'success' ? 'success' : row.status === 'failed' ? 'exception' : undefined),
+							},
+						},
+					},
+					form: { show: false },
+				},
+				epoch_info: {
+					title: '轮次',
+					type: 'text',
+					column: {
+						minWidth: 90,
+						align: 'center',
+						formatter: (context) => {
+							const row = context.row;
+							return `${row.current_epoch || 0} / ${row.total_epochs || 0}`;
+						},
+					},
+					form: { show: false },
+				},
+				creator_name: {
+					title: '创建人',
+					type: 'text',
+					column: { minWidth: 90, align: 'center' },
+					form: { show: false },
+				},
+				create_datetime: {
+					title: '创建时间',
+					type: 'text',
+					column: { minWidth: 150, align: 'center' },
+					form: { show: false },
+				},
+			},
+		},
+	};
+};

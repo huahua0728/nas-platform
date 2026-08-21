@@ -17,5 +17,8 @@ __pycache__/
 backend/db.sqlite3
 backend/logs/
 
+# 数据集文件(体积大, 不入库)
+backend/data/
+
 # 环境配置(含数据库密码等敏感信息)
 backend/conf/env.py
