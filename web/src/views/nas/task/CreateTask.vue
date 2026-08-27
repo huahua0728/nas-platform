@@ -24,7 +24,12 @@
 			<!-- 根据算法 params_schema 动态渲染的参数表单 -->
 			<template v-if="selectedAlgorithm">
 				<el-divider content-position="left">算法参数</el-divider>
-				<el-form-item v-for="(schema, key) in selectedAlgorithm.params_schema" :key="key" :label="schema.label || key">
+				<el-form-item
+					v-for="(schema, key) in selectedAlgorithm.params_schema"
+					:key="key"
+					:label="schema.label || key"
+					:prop="'params.' + key"
+				>
 					<el-input-number
 						v-if="schema.type === 'number'"
 						v-model="form.params[key]"
@@ -49,7 +54,7 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, reactive } from 'vue';
+import { ref, reactive, computed } from 'vue';
 import { ElMessage } from 'element-plus';
 import { GetAll as GetAlgorithms } from '../algorithm/api';
 import { GetAll as GetDatasets } from '../dataset/api';
@@ -71,12 +76,35 @@ const form = reactive<any>({
 	params: {} as Record<string, any>,
 });
 
-const rules = {
-	algorithm: [{ required: true, message: '请选择算法', trigger: 'change' }],
-	dataset: [{ required: true, message: '请选择数据集', trigger: 'change' }],
-};
+// 表单校验规则: 固定项(算法/数据集必选) + 依据算法参数定义动态生成的数值范围校验
+const rules = computed(() => {
+	const base: any = {
+		algorithm: [{ required: true, message: '请选择算法', trigger: 'change' }],
+		dataset: [{ required: true, message: '请选择数据集', trigger: 'change' }],
+	};
+	const schema = selectedAlgorithm.value?.params_schema || {};
+	for (const key of Object.keys(schema)) {
+		const s = schema[key];
+		if (s?.type !== 'number') continue;
+		base[`params.${key}`] = [
+			{
+				validator: (_rule: any, value: any, callback: any) => {
+					// 允许留空, 提交时由后端用默认值补全
+					if (value === undefined || value === null || value === '') return callback();
+					const num = Number(value);
+					if (Number.isNaN(num)) return callback(new Error(`${s.label || key}必须是数值`));
+					if (s.min !== undefined && num < s.min) return callback(new Error(`${s.label || key}不能小于${s.min}`));
+					if (s.max !== undefined && num > s.max) return callback(new Error(`${s.label || key}不能大于${s.max}`));
+					callback();
+				},
+				trigger: 'blur',
+			},
+		];
+	}
+	return base;
+});
 
-// 切换算法时, 用该算法的默认参数填充表单
+// 切换算法时, 用该算法的默认参数填充表单, 并清除旧的参数校验提示
 const onAlgorithmChange = (id: number) => {
 	selectedAlgorithm.value = algorithms.value.find((a) => a.id === id) || null;
 	form.params = {};
@@ -85,6 +113,7 @@ const onAlgorithmChange = (id: number) => {
 		const def = selectedAlgorithm.value?.default_params?.[key];
 		form.params[key] = def !== undefined ? def : schema[key].default;
 	}
+	formRef.value?.clearValidate();
 };
 
 const open = async () => {
@@ -103,13 +132,19 @@ const resetForm = () => {
 };
 
 const submit = async () => {
-	await formRef.value.validate();
+	try {
+		await formRef.value.validate();
+	} catch (e) {
+		return; // 表单校验未通过, 错误已在表单内提示
+	}
 	submitting.value = true;
 	try {
 		await AddObj({ ...form });
 		ElMessage.success('任务创建成功');
 		visible.value = false;
 		emit('success');
+	} catch (e) {
+		// 后端参数/兼容性等校验失败, 错误已由请求拦截器统一提示
 	} finally {
 		submitting.value = false;
 	}

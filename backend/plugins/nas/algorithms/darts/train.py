@@ -7,6 +7,7 @@ DARTS 搜索训练主循环(适配自 quark0/darts train_search.py)
 每轮结束后通过回调上报指标, 并检查任务是否被取消
 """
 import os
+import platform
 import time
 
 import numpy as np
@@ -181,11 +182,20 @@ def run_search(task, params, callbacks):
     :param callbacks: 需实现 on_epoch(epoch, metrics_dict) 与 is_cancelled()
     :return: dict(genotype, best_acc, best_epoch, params_m)
     """
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    use_cuda = device.type == "cuda"
-    if use_cuda:
+    # 设备选择: CUDA优先; MPS仅在Apple Silicon(arm64)启用(Intel Mac的Metal显存受限易OOM); 否则CPU
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
         cudnn.benchmark = True
         cudnn.enabled = True
+    elif (
+        platform.machine() == "arm64"
+        and getattr(torch.backends, "mps", None)
+        and torch.backends.mps.is_available()
+    ):
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
+    use_cuda = device.type == "cuda"
     torch.manual_seed(params.get("seed", 2))
     np.random.seed(params.get("seed", 2))
 
@@ -198,6 +208,8 @@ def run_search(task, params, callbacks):
 
     train_queue, valid_queue, in_channels = _get_data_loaders(task.dataset, params, None)
     num_classes = task.dataset.num_classes if task.dataset else 10
+    if hasattr(callbacks, "log"):
+        callbacks.log("计算设备: %s | 输入通道: %s | 类别数: %s", device, in_channels, num_classes)
 
     criterion = nn.CrossEntropyLoss().to(device)
     model = Network(init_channels, num_classes, layers, criterion, in_channels=in_channels)

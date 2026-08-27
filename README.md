@@ -1,6 +1,6 @@
 # Django-Vue3-Admin
 
-[![img](https://img.shields.io/badge/license-MIT-blue.svg)](https://gitee.com/huge-dream/django-vue3-admin/blob/master/LICENSE)  [![img](https://img.shields.io/badge/python-%3E=3.7.x-green.svg)](https://python.org/)  [![PyPI - Django Version badge](https://img.shields.io/badge/django%20versions-3.2-blue)](https://docs.djangoproject.com/zh-hans/3.2/) [![img](https://img.shields.io/badge/node-%3E%3D%2012.0.0-brightgreen)](https://nodejs.org/zh-cn/) [![img](https://gitee.com/huge-dream/django-vue3-admin/badge/star.svg?theme=dark)](https://gitee.com/huge-dream/django-vue3-admin)
+[![img](https://img.shields.io/badge/license-MIT-blue.svg)](https://gitee.com/huge-dream/django-vue3-admin/blob/master/LICENSE)  [![img](https://img.shields.io/badge/python-%3E=3.7.x-green.svg)](https://python.org/)  [![PyPI - Django Version badge](https://img.shields.io/badge/django%20versions-3.2-blue)](https://docs.djangoproject.com/zh-hans/3.2/) [![img](https://img.shields.io/badge/node-%3E%3D%2020.0.0-brightgreen)](https://nodejs.org/zh-cn/) [![img](https://gitee.com/huge-dream/django-vue3-admin/badge/star.svg?theme=dark)](https://gitee.com/huge-dream/django-vue3-admin)
 
 [preview](https://demo.dvadmin.com) | [Official website document](https://www.django-vue-admin.com) | [qq group](https://qm.qq.com/cgi-bin/qm/qr?k=fOdnHhC8DJlRHGYSnyhoB8P5rgogA6Vs&jump_from=webapi) | [community](https://bbs.django-vue-admin.com) | [plugins market](https://bbs.django-vue-admin.com/plugMarket.html) | [Github](https://github.com/liqianglog/django-vue-admin)
 
@@ -44,6 +44,47 @@ gitee(Main push)：[https://gitee.com/huge-dream/django-vue3-admin](https://gite
 
 github：[https://github.com/huge-dream/django-vue3-admin](https://github.com/huge-dream/django-vue3-admin)👩‍👦‍👦
 
+## 🧬 NAS (Neural Architecture Search) Platform
+
+On top of django-vue3-admin, this repository ships an **out-of-the-box NAS experimentation platform**. Researchers can pick a search algorithm and a dataset, configure hyperparameters, submit search tasks, and view training curves plus the discovered network architecture — all from a web UI, with no training scripts to write.
+
+### ✨ Key Features
+
+| Feature | Description |
+| --- | --- |
+| 🧠 Algorithm Management | Register NAS algorithms and define a hyperparameter schema (type/range/default). Ships with [DARTS](https://arxiv.org/abs/1806.09055). |
+| 📦 Dataset Management | Built-in image classification datasets (MNIST / CIFAR10, ...), auto-downloaded on first use. |
+| 🚀 Task Submission | Pick "algorithm + dataset + params" and submit in one click, with automatic parameter validation and algorithm-dataset compatibility checks. |
+| ⚙️ Async Training | Celery-based async execution with live progress and logs, plus heartbeat monitoring. |
+| 📈 Result Visualization | Train/val accuracy & loss curves, the discovered architecture diagram, and multi-task result comparison. |
+| 🗄️ History Storage | Tasks, metrics and architectures are persisted and can be revisited anytime. |
+| 📝 Operation Logs | Records key operations such as task submission and termination. |
+
+### 🧪 Integrated Algorithm
+
+- **DARTS** (Differentiable Architecture Search): differentiable architecture search for image classification, supporting second-order / first-order approximation, and exporting the discovered cell structure and architecture diagram.
+
+### 🏃 NAS Quick Start
+
+```bash
+# 1. Start the backend (see the "backend" section below)
+cd backend
+pip3 install -r requirements.txt   # includes torch / torchvision
+python3 manage.py migrate
+python3 manage.py init
+
+# 2. Start a Celery worker (for async training)
+celery -A application worker -l info
+
+# 3. Start the frontend (see the "frontend" section below)
+cd ../web && yarn install && yarn dev
+```
+
+After logging in, open the **"NAS Platform"** menu on the left: confirm the algorithm and dataset are ready under "Algorithm Management" and "Dataset Management", then click "Create Task" under "Task Management", pick the algorithm, dataset and parameters, and submit. You can then watch training logs, curves and the final architecture in real time on the task detail page, or use "Compare" to compare multiple tasks side by side.
+
+> 💡 On CPU-only machines DARTS search is slow. Start with a small dataset like MNIST and small channels/layers to walk through the flow; a CUDA GPU gives a significant speedup.
+
+
 ## core function
 
 1. 👨‍⚕️Menu Management: Configure system menus, operation permissions, button permission flags, backend interface permissions, etc.
@@ -71,9 +112,9 @@ Development Branch: develop
 
 ~~~
 Python >= 3.11.0 (Minimum version 3.9+)
-Node.js >= 16.0
+Node.js >= 20.0 (Required by Vite5 & deps, see web/.nvmrc)
 Mysql >= 8.0 (Optional, default database: SQLite3, supports 5.7+, recommended version: 8.0)
-Redis (Optional, latest version)
+Redis (Optional, latest version; required for Celery async training)
 ~~~
 
 ## frontend♝

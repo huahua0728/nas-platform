@@ -34,3 +34,9 @@
 	--w-e-modal-button-bg-color: var(--el-color-primary) !important;
 	--w-e-modal-button-border-color: var(--el-color-primary) !important;
 }
+
+/* fast-crud 搜索栏各搜索项间隔
+------------------------------- */
+.fs-search-col {
+	margin: 0 8px !important;
+}

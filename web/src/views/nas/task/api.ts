@@ -71,3 +71,34 @@ export function CancelTask(id: number) {
 		data: {},
 	});
 }
+// 手动恢复僵尸任务(服务异常重启后, 将心跳超时的运行中任务标记为失败)
+export function RecoverTasks() {
+	return request({
+		url: apiPrefix + 'recover/',
+		method: 'post',
+		data: {},
+	});
+}
+// 增量读取任务训练日志(offset为上次读取的字节偏移, 返回新增内容与finished状态)
+export function GetLogs(id: number, offset: number) {
+	return request({
+		url: apiPrefix + id + '/logs/',
+		method: 'get',
+		params: { offset },
+	});
+}
+// 活动任务计数(排队中+运行中), 供列表自动刷新判断
+export function GetActiveCount() {
+	return request({
+		url: apiPrefix + 'active/',
+		method: 'get',
+	});
+}
+// (重新)生成某条结果的架构可视化图
+export function RenderArch(resultId: number) {
+	return request({
+		url: resultPrefix + resultId + '/render_arch/',
+		method: 'post',
+		data: {},
+	});
+}

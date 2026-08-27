@@ -1,0 +1,99 @@
+<template>
+	<div class="schema-editor">
+		<div v-for="(row, i) in rows" :key="i" class="schema-row">
+			<el-input v-model="row.key" placeholder="参数标识" style="width: 140px" @change="emitSchema" />
+			<el-input v-model="row.label" placeholder="中文标签" style="width: 140px" @change="emitSchema" />
+			<el-select v-model="row.type" style="width: 110px" @change="emitSchema">
+				<el-option label="数字" value="number" />
+				<el-option label="开关" value="boolean" />
+				<el-option label="文本" value="text" />
+			</el-select>
+			<el-input-number
+				v-if="row.type === 'number'"
+				v-model="row.def"
+				:controls="false"
+				placeholder="默认值"
+				style="width: 120px"
+				@change="emitSchema"
+			/>
+			<el-switch v-else-if="row.type === 'boolean'" v-model="row.def" @change="emitSchema" />
+			<el-input v-else v-model="row.def" placeholder="默认值" style="width: 120px" @change="emitSchema" />
+			<el-button type="danger" text @click="removeRow(i)">删除</el-button>
+		</div>
+		<el-button type="primary" text @click="addRow">+ 添加参数</el-button>
+	</div>
+</template>
+
+<script lang="ts" setup>
+import { ref, watch } from 'vue';
+
+// 参数定义可视化编辑器: 逐行维护 参数标识/中文标签/类型/默认值, 并同步默认参数
+// eslint-disable-next-line no-unused-vars
+const props = defineProps<{ modelValue?: any; syncDefaults?: (v: any) => void }>();
+const emit = defineEmits(['update:modelValue']);
+
+const rows = ref<any[]>([]);
+
+// 由 params_schema 对象生成行数据
+const init = () => {
+	rows.value = Object.entries(props.modelValue || {}).map(([key, def]: [string, any]) => ({
+		key,
+		label: def?.label || '',
+		type: def?.type || 'number',
+		def: def?.default,
+	}));
+};
+init();
+
+// 当前行数据还原成 schema 对象, 用于与外部值比对避免循环刷新
+const currentSchema = () => {
+	const schema: any = {};
+	rows.value.forEach((r) => {
+		if (!r.key) return;
+		schema[r.key] = { label: r.label || r.key, type: r.type, default: r.def };
+	});
+	return schema;
+};
+
+watch(
+	() => props.modelValue,
+	(v) => {
+		if (JSON.stringify(v) !== JSON.stringify(currentSchema())) init();
+	}
+);
+
+// 行变更时回写 params_schema, 并把默认值同步进 default_params(已存在的键保留面板中改过的值)
+const emitSchema = () => {
+	emit('update:modelValue', currentSchema());
+	syncDefaults();
+};
+
+// 默认值同步进 default_params(已存在的键保留面板中改过的值), 通过回调避免直接改prop
+const syncDefaults = () => {
+	if (!props.syncDefaults) return;
+	const defaults: any = {};
+	rows.value.forEach((r) => {
+		if (!r.key) return;
+		defaults[r.key] = r.def;
+	});
+	props.syncDefaults(defaults);
+};
+
+const addRow = () => {
+	rows.value.push({ key: '', label: '', type: 'number', def: undefined });
+};
+
+const removeRow = (i: number) => {
+	rows.value.splice(i, 1);
+	emitSchema();
+};
+</script>
+
+<style scoped>
+.schema-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 10px;
+}
+</style>

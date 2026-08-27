@@ -1,0 +1,140 @@
+# -*- coding: utf-8 -*-
+"""
+NAS算法平台单元测试
+覆盖: 任务参数校验 / 算法-数据集兼容性校验 / 基因型解析 / 架构图渲染
+均为纯逻辑测试, 不依赖数据库, 使用 SimpleTestCase 提速。
+运行: python manage.py test nas
+"""
+import os
+import tempfile
+from types import SimpleNamespace
+
+from django.test import SimpleTestCase
+
+from nas.validation import validate_params, validate_compatibility
+from nas.algorithms.darts.genotypes import DARTS_V1, genotype_to_dict
+from nas.algorithms.darts.visualize import render_genotype_image
+
+
+class ValidateParamsTest(SimpleTestCase):
+    """validate_params: 依据 params_schema 校验提交参数"""
+
+    def setUp(self):
+        self.schema = {
+            "init_channels": {"label": "初始通道数", "type": "number", "min": 1, "max": 64},
+            "use_amp": {"label": "混合精度", "type": "boolean"},
+            "opt": {"label": "优化器", "type": "select", "options": ["sgd", "adam"]},
+        }
+
+    def test_valid_params_pass(self):
+        params = {"init_channels": 16, "use_amp": True, "opt": "sgd"}
+        self.assertEqual(validate_params(self.schema, params), [])
+
+    def test_number_below_min(self):
+        errors = validate_params(self.schema, {"init_channels": 0})
+        self.assertTrue(any("不能小于" in e for e in errors))
+
+    def test_number_above_max(self):
+        errors = validate_params(self.schema, {"init_channels": 999})
+        self.assertTrue(any("不能大于" in e for e in errors))
+
+    def test_number_non_numeric(self):
+        errors = validate_params(self.schema, {"init_channels": "abc"})
+        self.assertTrue(any("必须是数值" in e for e in errors))
+
+    def test_number_accepts_numeric_string(self):
+        # 字符串数值应被接受(前端常以字符串传值)
+        self.assertEqual(validate_params(self.schema, {"init_channels": "16"}), [])
+
+    def test_bool_not_treated_as_number(self):
+        # 布尔值不应被当作数值通过 number 校验
+        errors = validate_params(self.schema, {"init_channels": True})
+        self.assertTrue(any("必须是数值" in e for e in errors))
+
+    def test_boolean_type_check(self):
+        errors = validate_params(self.schema, {"use_amp": "yes"})
+        self.assertTrue(any("必须是布尔值" in e for e in errors))
+
+    def test_select_invalid_option(self):
+        errors = validate_params(self.schema, {"opt": "rmsprop"})
+        self.assertTrue(any("之一" in e for e in errors))
+
+    def test_missing_or_empty_value_skipped(self):
+        # 未提交/空值交由默认值补全逻辑, 校验本身不报错
+        self.assertEqual(validate_params(self.schema, {"init_channels": None}), [])
+        self.assertEqual(validate_params(self.schema, {}), [])
+
+    def test_empty_schema_and_params(self):
+        self.assertEqual(validate_params(None, None), [])
+        self.assertEqual(validate_params({}, {"foo": 1}), [])
+
+
+class ValidateCompatibilityTest(SimpleTestCase):
+    """validate_compatibility: 算法 supported_task_types 与数据集 task_type 匹配"""
+
+    def _algo(self, supported):
+        return SimpleNamespace(name="DARTS", supported_task_types=supported)
+
+    def _dataset(self, task_type):
+        return SimpleNamespace(name="MNIST", task_type=task_type)
+
+    def test_empty_supported_means_no_restriction(self):
+        self.assertEqual(validate_compatibility(self._algo([]), self._dataset("detection")), "")
+
+    def test_matching_task_type_passes(self):
+        self.assertEqual(
+            validate_compatibility(self._algo(["classification"]), self._dataset("classification")), ""
+        )
+
+    def test_mismatching_task_type_returns_error(self):
+        err = validate_compatibility(self._algo(["classification"]), self._dataset("detection"))
+        self.assertIn("仅支持任务类型", err)
+        self.assertIn("classification", err)
+
+    def test_none_supported_means_no_restriction(self):
+        self.assertEqual(validate_compatibility(self._algo(None), self._dataset("segmentation")), "")
+
+
+class GenotypeParseTest(SimpleTestCase):
+    """genotype_to_dict: 基因型转可JSON序列化结构"""
+
+    def test_structure_and_roundtrip(self):
+        d = genotype_to_dict(DARTS_V1)
+        self.assertEqual(set(d.keys()), {"normal", "normal_concat", "reduce", "reduce_concat"})
+        # 每个细胞 4 个中间节点 * 2 条入边 = 8 条边
+        self.assertEqual(len(d["normal"]), 8)
+        self.assertEqual(len(d["reduce"]), 8)
+        # 每条边含 op 与 from 两个键
+        for edge in d["normal"] + d["reduce"]:
+            self.assertIn("op", edge)
+            self.assertIn("from", edge)
+        self.assertEqual(d["normal_concat"], [2, 3, 4, 5])
+
+    def test_ops_are_known_primitives(self):
+        from nas.algorithms.darts.genotypes import PRIMITIVES
+
+        d = genotype_to_dict(DARTS_V1)
+        for edge in d["normal"] + d["reduce"]:
+            self.assertIn(edge["op"], PRIMITIVES)
+
+
+class RenderArchImageTest(SimpleTestCase):
+    """render_genotype_image: 基因型渲染为PNG"""
+
+    def test_render_creates_png(self):
+        genotype = genotype_to_dict(DARTS_V1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "arch.png")
+            render_genotype_image(genotype, path)
+            self.assertTrue(os.path.exists(path))
+            self.assertGreater(os.path.getsize(path), 0)
+            # 校验是合法PNG(魔数)
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+
+    def test_empty_genotype_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                render_genotype_image({}, os.path.join(tmp, "x.png"))
+            with self.assertRaises(ValueError):
+                render_genotype_image(None, os.path.join(tmp, "y.png"))

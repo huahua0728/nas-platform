@@ -32,6 +32,10 @@ class NasAlgorithm(CoreModel):
     params_schema = models.JSONField(default=dict, verbose_name="参数定义", help_text="JSON Schema, 前端据此动态渲染参数表单")
     default_params = models.JSONField(default=dict, verbose_name="默认参数")
     entry = models.CharField(max_length=255, null=True, blank=True, verbose_name="入口脚本", help_text="算法训练入口模块路径")
+    supported_task_types = models.JSONField(
+        default=list, blank=True, verbose_name="支持的任务类型",
+        help_text="该算法可处理的数据集任务类型, 如 [\"classification\"]; 为空表示不限制",
+    )
     status = models.BooleanField(default=True, verbose_name="是否启用")
 
     class Meta:
@@ -98,6 +102,10 @@ class NasTask(CoreModel):
     current_epoch = models.IntegerField(default=0, verbose_name="当前轮次")
     total_epochs = models.IntegerField(default=0, verbose_name="总轮次")
     celery_task_id = models.CharField(max_length=100, null=True, blank=True, verbose_name="Celery任务ID")
+    last_heartbeat_time = models.DateTimeField(
+        null=True, blank=True, verbose_name="最后心跳时间",
+        help_text="训练进程定期上报, 超时未上报则判定为僵尸任务",
+    )
     started_time = models.DateTimeField(null=True, blank=True, verbose_name="开始时间")
     finished_time = models.DateTimeField(null=True, blank=True, verbose_name="结束时间")
     error_msg = models.TextField(null=True, blank=True, verbose_name="错误信息")

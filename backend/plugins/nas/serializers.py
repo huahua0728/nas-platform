@@ -7,6 +7,7 @@ from rest_framework import serializers
 from dvadmin.utils.serializers import CustomModelSerializer
 
 from nas.models import NasAlgorithm, NasDataset, NasMetric, NasResult, NasTask
+from nas.validation import validate_compatibility, validate_params
 
 
 class NasAlgorithmSerializer(CustomModelSerializer):
@@ -54,15 +55,35 @@ class NasTaskCreateSerializer(CustomModelSerializer):
 
     def validate(self, attrs):
         algorithm = attrs.get("algorithm")
+        dataset = attrs.get("dataset")
         params = attrs.get("params") or {}
+
+        # 算法/数据集必须处于启用状态
+        if algorithm and not algorithm.status:
+            raise serializers.ValidationError(f"算法[{algorithm.name}]已停用, 无法创建任务")
+        if dataset and not dataset.status:
+            raise serializers.ValidationError(f"数据集[{dataset.name}]已停用, 无法创建任务")
+
+        # 算法-数据集兼容性: 数据集任务类型须在算法支持范围内
+        if algorithm and dataset:
+            compat_err = validate_compatibility(algorithm, dataset)
+            if compat_err:
+                raise serializers.ValidationError(compat_err)
+
         # 用算法默认参数补全用户未提交的参数
         if algorithm and algorithm.default_params:
             merged = dict(algorithm.default_params)
             merged.update(params)
             attrs["params"] = merged
+
+        # 依据参数定义校验类型与取值范围
+        if algorithm:
+            param_errors = validate_params(algorithm.params_schema, attrs.get("params") or {})
+            if param_errors:
+                raise serializers.ValidationError("; ".join(param_errors))
+
         # 未填任务名称时自动生成
         if not attrs.get("task_name"):
-            dataset = attrs.get("dataset")
             attrs["task_name"] = f"{algorithm.name}-{dataset.name if dataset else ''}"
         total_epochs = attrs.get("params", {}).get("epochs")
         if total_epochs:

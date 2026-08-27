@@ -1,6 +1,6 @@
 # Django-Vue3-Admin
 
-[![img](https://img.shields.io/badge/license-MIT-blue.svg)](https://gitee.com/liqianglog/django-vue-admin/blob/master/LICENSE)  [![img](https://img.shields.io/badge/python-%3E=3.7.x-green.svg)](https://python.org/)  [![PyPI - Django Version badge](https://img.shields.io/badge/django%20versions-3.2-blue)](https://docs.djangoproject.com/zh-hans/3.2/) [![img](https://img.shields.io/badge/node-%3E%3D%2012.0.0-brightgreen)](https://nodejs.org/zh-cn/) [![img](https://gitee.com/liqianglog/django-vue-admin/badge/star.svg?theme=dark)](https://gitee.com/liqianglog/django-vue-admin)
+[![img](https://img.shields.io/badge/license-MIT-blue.svg)](https://gitee.com/liqianglog/django-vue-admin/blob/master/LICENSE)  [![img](https://img.shields.io/badge/python-%3E=3.7.x-green.svg)](https://python.org/)  [![PyPI - Django Version badge](https://img.shields.io/badge/django%20versions-3.2-blue)](https://docs.djangoproject.com/zh-hans/3.2/) [![img](https://img.shields.io/badge/node-%3E%3D%2020.0.0-brightgreen)](https://nodejs.org/zh-cn/) [![img](https://gitee.com/liqianglog/django-vue-admin/badge/star.svg?theme=dark)](https://gitee.com/liqianglog/django-vue-admin)
 
 [预 览](https://demo.dvadmin.com) | [官网文档](https://www.django-vue-admin.com) | [群聊](https://qm.qq.com/cgi-bin/qm/qr?k=fOdnHhC8DJlRHGYSnyhoB8P5rgogA6Vs&jump_from=webapi) | [社区](https://bbs.django-vue-admin.com) | [插件市场](https://bbs.django-vue-admin.com/plugMarket.html) | [Github](https://github.com/liqianglog/django-vue-admin)
 
@@ -77,6 +77,47 @@ gitee地址(主推)：[https://gitee.com/huge-dream/django-vue3-admin](https://g
 github地址：[https://github.com/huge-dream/django-vue3-admin](https://github.com/huge-dream/django-vue3-admin)👩‍👦‍👦
 
 
+## 🧬 NAS 神经架构搜索平台
+
+本仓库在 django-vue3-admin 之上扩展了一套**开箱即用的神经架构搜索（NAS）实验平台**。研究者通过 Web 界面即可选择搜索算法与数据集、配置超参数、提交搜索任务，并在线查看训练曲线与搜索得到的网络结构，无需手写训练脚本。
+
+### ✨ 核心能力
+
+| 能力 | 说明 |
+| --- | --- |
+| 🧠 算法管理 | 注册 NAS 算法并定义超参数 Schema（类型/范围/默认值），内置 [DARTS](https://arxiv.org/abs/1806.09055) |
+| 📦 数据集管理 | 内置 MNIST / CIFAR10 等常用图像分类数据集，首次使用自动下载 |
+| 🚀 任务提交 | 一键选择「算法 + 数据集 + 参数」提交，自动校验参数合法性与算法-数据集兼容性 |
+| ⚙️ 异步训练 | Celery 异步执行，实时查看训练进度与日志，心跳监测任务存活 |
+| 📈 结果可视化 | 训练/验证准确率与损失曲线、搜索出的架构图、多任务结果对比 |
+| 🗄️ 历史存储 | 任务、指标与架构信息全部持久化，随时回看 |
+| 📝 操作日志 | 记录任务提交、终止等关键操作 |
+
+### 🧪 已集成算法
+
+- **DARTS**（Differentiable Architecture Search）：面向图像分类的可微分架构搜索，支持二阶 / 一阶近似，可导出搜索得到的 cell 结构与架构图。
+
+### 🏃 NAS 快速开始
+
+```bash
+# 1. 启动后端（详见下方「后端」章节）
+cd backend
+pip3 install -r requirements.txt   # 已包含 torch / torchvision
+python3 manage.py migrate
+python3 manage.py init
+
+# 2. 启动 Celery Worker（用于异步训练）
+celery -A application worker -l info
+
+# 3. 启动前端（详见下方「前端」章节）
+cd ../web && yarn install && yarn dev
+```
+
+登录后进入左侧 **「NAS 平台」** 菜单：先在「算法管理」「数据集管理」确认算法与数据集就绪，再在「任务管理」点击「创建任务」，选择算法、数据集与参数并提交，即可在任务详情页实时查看训练日志、曲线与最终架构图，也可用「结果对比」横向比较多个任务。
+
+> 💡 在仅有 CPU 的机器上，DARTS 搜索较慢。建议先用 MNIST 等小数据集、较小的 channels/layers 跑通流程；配备 CUDA GPU 可获得显著加速。
+
+
 ## 内置功能
 
 1.  👨‍⚕️菜单管理：配置系统菜单，操作权限，按钮权限标识、后端接口权限等。
@@ -115,9 +156,9 @@ github地址：[https://github.com/huge-dream/django-vue3-admin](https://github.
 ## 准备工作
 ~~~
 Python >= 3.11.0 (最低3.9+版本)
-nodejs >= 16.0
+nodejs >= 20.0 (Vite5及依赖要求, 见web/.nvmrc)
 Mysql >= 8.0 (可选，默认数据库sqlite3，支持5.7+，推荐8.0版本)
-Redis (可选，最新版)
+Redis (可选，最新版; 启用Celery异步训练时需要)
 ~~~
 
 ## 前端♝

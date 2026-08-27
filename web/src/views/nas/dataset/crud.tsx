@@ -38,15 +38,13 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				},
 				name: {
 					title: '数据集名称',
-					search: { show: true },
-					type: 'input',
+					search: { show: true, component: { props: { clearable: true }, placeholder: '输入名称模糊搜索' } },
 					column: { minWidth: 120 },
 					form: { rules: [{ required: true, message: '数据集名称必填' }] },
 				},
 				code: {
 					title: '数据集标识',
-					search: { show: true },
-					type: 'input',
+					search: { show: true, component: { props: { clearable: true }, placeholder: '输入标识模糊搜索' } },
 					column: { minWidth: 110 },
 					form: { rules: [{ required: true, message: '数据集标识必填' }] },
 				},

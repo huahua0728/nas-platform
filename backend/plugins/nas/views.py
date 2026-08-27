@@ -2,7 +2,7 @@
 """
 NAS算法平台-视图
 """
-import threading
+import os
 
 from django.utils import timezone
 from rest_framework.decorators import action
@@ -10,7 +10,6 @@ from rest_framework.decorators import action
 from dvadmin.utils.json_response import DetailResponse, ErrorResponse
 from dvadmin.utils.viewset import CustomModelViewSet
 
-from nas.algorithms import execute as execute_task
 from nas.models import NasAlgorithm, NasDataset, NasMetric, NasResult, NasTask
 from nas.serializers import (
     NasAlgorithmSerializer,
@@ -20,6 +19,9 @@ from nas.serializers import (
     NasTaskCreateSerializer,
     NasTaskSerializer,
 )
+from nas.algorithms.darts.visualize import render_task_arch_image
+from nas.services import dispatch_task, recover_zombie_tasks
+from nas.validation import validate_compatibility
 
 
 class NasAlgorithmViewSet(CustomModelViewSet):
@@ -84,6 +86,12 @@ class NasTaskViewSet(CustomModelViewSet):
             return ErrorResponse(msg="任务正在运行中, 请勿重复提交")
         if not task.algorithm.status:
             return ErrorResponse(msg="该算法已停用")
+        if not task.dataset.status:
+            return ErrorResponse(msg="该数据集已停用")
+        # 提交时复检算法-数据集兼容性(创建后配置可能变更)
+        compat_err = validate_compatibility(task.algorithm, task.dataset)
+        if compat_err:
+            return ErrorResponse(msg=compat_err)
 
         # 重置任务状态并清理历史运行数据(重跑场景)
         NasMetric.objects.filter(task_id=pk).delete()
@@ -91,12 +99,12 @@ class NasTaskViewSet(CustomModelViewSet):
         NasTask.objects.filter(id=pk).update(
             status="pending", progress=0, current_epoch=0,
             error_msg=None, started_time=None, finished_time=None,
+            last_heartbeat_time=None, celery_task_id=None,
         )
 
-        # 先用后台线程跑通, 后续可切换为Celery异步任务
-        thread = threading.Thread(target=execute_task, args=(task.id,), daemon=True)
-        thread.start()
-        return DetailResponse(msg="任务已提交", data={"id": task.id})
+        # 统一分发: Celery优先(独立worker, Web重启不丢任务), 无Redis自动降级为后台线程
+        mode = dispatch_task(task)
+        return DetailResponse(msg="任务已提交", data={"id": task.id, "mode": mode})
 
     @action(methods=["post"], detail=True)
     def cancel(self, request, pk=None):
@@ -108,6 +116,45 @@ class NasTaskViewSet(CustomModelViewSet):
             return ErrorResponse(msg=f"任务状态为[{task.get_status_display()}], 无法取消")
         NasTask.objects.filter(id=pk).update(status="cancelled", finished_time=timezone.now())
         return DetailResponse(msg="任务已取消", data={"id": task.id})
+
+    @action(methods=["post"], detail=False)
+    def recover(self, request):
+        """手动恢复僵尸任务: 将心跳超时的运行中任务标记为失败(服务异常重启后可用)"""
+        count = recover_zombie_tasks()
+        return DetailResponse(msg=f"已恢复{count}个僵尸任务", data={"count": count})
+
+    @action(methods=["get"], detail=True)
+    def logs(self, request, pk=None):
+        """
+        增量读取任务训练日志(前端轮询实现实时滚动)
+        入参: offset 上次读取的字节偏移(默认0)
+        返回: content 新增内容 / offset 新偏移 / finished 任务是否已结束
+        """
+        task = NasTask.objects.filter(id=pk).first()
+        if not task:
+            return ErrorResponse(msg="任务不存在")
+        try:
+            offset = max(int(request.query_params.get("offset", 0) or 0), 0)
+        except (TypeError, ValueError):
+            offset = 0
+        content, new_offset = "", offset
+        if task.log_path and os.path.exists(task.log_path):
+            with open(task.log_path, "rb") as f:
+                f.seek(offset)
+                data = f.read()
+                new_offset = f.tell()
+            content = data.decode("utf-8", errors="replace")
+        finished = task.status in ("success", "failed", "cancelled")
+        return DetailResponse(data={
+            "content": content, "offset": new_offset,
+            "finished": finished, "status": task.status,
+        })
+
+    @action(methods=["get"], detail=False)
+    def active(self, request):
+        """活动任务计数(排队中+运行中): 供前端判断是否需要自动刷新列表"""
+        count = NasTask.objects.filter(status__in=["pending", "running"]).count()
+        return DetailResponse(data={"count": count})
 
 
 class NasMetricViewSet(CustomModelViewSet):
@@ -128,3 +175,18 @@ class NasResultViewSet(CustomModelViewSet):
     queryset = NasResult.objects.all().select_related("task")
     serializer_class = NasResultSerializer
     extra_filter_class = []
+
+    @action(methods=["post"], detail=True)
+    def render_arch(self, request, pk=None):
+        """(重新)生成架构可视化图: 从已存genotype渲染, 供历史任务补图"""
+        result = NasResult.objects.filter(id=pk).first()
+        if not result:
+            return ErrorResponse(msg="结果不存在")
+        if not result.genotype:
+            return ErrorResponse(msg="该结果无架构(genotype)信息")
+        try:
+            rel = render_task_arch_image(result.task_id, result.genotype)
+        except Exception as e:
+            return ErrorResponse(msg=f"架构图生成失败: {e}")
+        NasResult.objects.filter(id=pk).update(arch_image=rel)
+        return DetailResponse(msg="架构图已生成", data={"id": result.id, "arch_image": rel})

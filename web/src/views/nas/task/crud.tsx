@@ -1,5 +1,5 @@
 import * as api from './api';
-import { dict, compute, UserPageQuery, AddReq, DelReq, EditReq, CreateCrudOptionsProps, CreateCrudOptionsRet } from '@fast-crud/fast-crud';
+import { dict, compute, UserPageQuery, DelReq, CreateCrudOptionsProps, CreateCrudOptionsRet } from '@fast-crud/fast-crud';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
 // 任务状态字典
@@ -28,11 +28,22 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 			actionbar: {
 				buttons: {
 					add: { show: false },
+					recover: {
+						text: '恢复僵尸任务',
+						type: 'text',
+						tooltip: { placement: 'top', content: '服务异常重启后, 将心跳超时的运行中任务标记为失败, 便于重新提交' },
+						//@ts-ignore
+						click: async () => {
+							const res: any = await api.RecoverTasks();
+							ElMessage.success(res.msg || '恢复完成');
+							crudExpose!.doRefresh();
+						},
+					},
 				},
 			},
 			rowHandle: {
 				fixed: 'right',
-				width: 240,
+				width: 340,
 				buttons: {
 					view: { show: false },
 					edit: { show: false },
@@ -67,15 +78,33 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 							crudExpose!.doRefresh();
 						},
 					},
-					custom: {
-						text: '详情',
-						type: 'text',
-						tooltip: { placement: 'top', content: '查看训练详情与结果' },
-						//@ts-ignore
-						click: (ctx: any) => {
-							context!.openDetail(ctx.row);
-						},
+				custom: {
+					text: '详情',
+					type: 'text',
+					tooltip: { placement: 'top', content: '查看训练详情与结果' },
+					//@ts-ignore
+					click: (ctx: any) => {
+						context!.openDetail(ctx.row);
 					},
+				},
+				logs: {
+					text: '日志',
+					type: 'text',
+					tooltip: { placement: 'top', content: '实时查看训练日志' },
+					//@ts-ignore
+					click: (ctx: any) => {
+						context!.openLog(ctx.row);
+					},
+				},
+				compare: {
+					text: '对比',
+					type: 'text',
+					tooltip: { placement: 'top', content: '以该任务为基准, 打开多任务结果对比' },
+					//@ts-ignore
+					click: (ctx: any) => {
+						context!.openCompare([ctx.row.id]);
+					},
+				},
 				},
 			},
 			columns: {
@@ -94,20 +123,10 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 						},
 					},
 				},
-				search: {
-					title: '关键词',
-					column: { show: false },
-					search: {
-						show: true,
-						component: { props: { clearable: true }, placeholder: '请输入任务名称' },
-					},
-					form: { show: false },
-				},
 				task_name: {
 					title: '任务名称',
-					search: { show: true },
-					type: 'input',
-					column: { minWidth: 160 },
+					search: { show: true, component: { props: { clearable: true }, placeholder: '输入名称模糊搜索' } },
+					column: { minWidth: 150 },
 					form: { show: false },
 				},
 				algorithm_name: {
