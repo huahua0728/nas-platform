@@ -20,7 +20,6 @@ from django.conf import settings
 from application import dispatch
 from dvadmin.system.models import Users
 from dvadmin.utils.json_response import ErrorResponse, DetailResponse
-from dvadmin.utils.request_util import save_login_log
 from dvadmin.utils.serializers import CustomModelSerializer
 from dvadmin.utils.validator import CustomValidationError
 
@@ -117,8 +116,6 @@ class LoginSerializer(TokenObtainPairSerializer):
                 data['role_info'] = role.values('id', 'name', 'key')
             request = self.context.get("request")
             request.user = self.user
-            # 记录登录日志
-            save_login_log(request=request)
             user.login_error_count = 0
             user.save()
             return {"code": 2000, "msg": "请求成功", "data": data}
