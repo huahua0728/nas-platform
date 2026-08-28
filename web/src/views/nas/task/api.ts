@@ -63,6 +63,14 @@ export function SubmitTask(id: number) {
 		data: {},
 	});
 }
+// 提交重训评估(按搜索出的架构从头训练, 以测试集精度评估架构)
+export function RetrainTask(id: number, params: Record<string, any>) {
+	return request({
+		url: apiPrefix + id + '/retrain/',
+		method: 'post',
+		data: { params },
+	});
+}
 // 取消任务
 export function CancelTask(id: number) {
 	return request({

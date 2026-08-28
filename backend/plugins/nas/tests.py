@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from django.test import SimpleTestCase
 
 from nas.validation import validate_params, validate_compatibility
-from nas.algorithms.darts.genotypes import DARTS_V1, genotype_to_dict
+from nas.algorithms.darts.genotypes import DARTS_V1, dict_to_genotype, genotype_to_dict
 from nas.algorithms.darts.visualize import render_genotype_image
 
 
@@ -187,6 +187,16 @@ class GenotypeParseTest(SimpleTestCase):
         for edge in d["normal"] + d["reduce"]:
             self.assertIn(edge["op"], PRIMITIVES)
 
+    def test_dict_roundtrip(self):
+        # dict_to_genotype 是 genotype_to_dict 的逆操作(重训评估依赖此还原架构)
+        self.assertEqual(dict_to_genotype(genotype_to_dict(DARTS_V1)), DARTS_V1)
+
+    def test_dict_to_genotype_empty_raises(self):
+        with self.assertRaises(ValueError):
+            dict_to_genotype({})
+        with self.assertRaises(ValueError):
+            dict_to_genotype(None)
+
 
 class RenderArchImageTest(SimpleTestCase):
     """render_genotype_image: 基因型渲染为PNG"""
@@ -208,3 +218,59 @@ class RenderArchImageTest(SimpleTestCase):
                 render_genotype_image({}, os.path.join(tmp, "x.png"))
             with self.assertRaises(ValueError):
                 render_genotype_image(None, os.path.join(tmp, "y.png"))
+
+
+class EvalModelTest(SimpleTestCase):
+    """NetworkCNN派生评估网络: 按genotype构建固定网络并前向, 覆盖辅助头两种分支"""
+
+    def _build(self, auxiliary, in_channels, in_size):
+        import torch
+
+        from nas.algorithms.darts.eval_model import NetworkCNN
+
+        torch.manual_seed(0)
+        model = NetworkCNN(
+            4, 10, layers=6, auxiliary=auxiliary, genotype=DARTS_V1,
+            in_channels=in_channels, drop_path_prob=0.2, in_size=in_size,
+        )
+        return model
+
+    def test_forward_cifar_like_with_aux(self):
+        # 32x32输入: 辅助头位于8x8特征图, 走论文标准结构分支
+        import torch
+
+        model = self._build(auxiliary=True, in_channels=3, in_size=32)
+        model.train()
+        logits, logits_aux = model(torch.randn(2, 3, 32, 32))
+        self.assertEqual(tuple(logits.shape), (2, 10))
+        self.assertEqual(tuple(logits_aux.shape), (2, 10))
+
+    def test_forward_small_input_simple_aux(self):
+        # 28x28输入: 2/3深度处特征图仅7x7(<8), 辅助头退化为全局池化分支
+        import torch
+
+        model = self._build(auxiliary=True, in_channels=1, in_size=28)
+        model.train()
+        logits, logits_aux = model(torch.randn(2, 1, 28, 28))
+        self.assertEqual(tuple(logits.shape), (2, 10))
+        self.assertEqual(tuple(logits_aux.shape), (2, 10))
+
+    def test_no_auxiliary_returns_none(self):
+        import torch
+
+        model = self._build(auxiliary=False, in_channels=3, in_size=32)
+        model.train()
+        logits, logits_aux = model(torch.randn(2, 3, 32, 32))
+        self.assertEqual(tuple(logits.shape), (2, 10))
+        self.assertIsNone(logits_aux)
+
+    def test_eval_mode_no_aux_output(self):
+        # 推理时辅助头不参与计算
+        import torch
+
+        model = self._build(auxiliary=True, in_channels=3, in_size=32)
+        model.eval()
+        with torch.no_grad():
+            logits, logits_aux = model(torch.randn(2, 3, 32, 32))
+        self.assertEqual(tuple(logits.shape), (2, 10))
+        self.assertIsNone(logits_aux)

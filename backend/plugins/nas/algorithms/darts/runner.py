@@ -14,6 +14,7 @@ from nas.models import NasMetric, NasResult, NasTask
 from nas.services import close_task_logger, setup_task_logger
 
 from .genotypes import genotype_to_dict
+from .retrain import run_retrain as _run_retrain
 from .train import TaskCancelled, run_search
 from .visualize import render_task_arch_image
 
@@ -21,12 +22,14 @@ logger = logging.getLogger(__name__)
 
 
 class TaskCallbacks:
-    """训练循环回调: 每轮写NasMetric并更新任务进度; 每轮检查任务是否被取消; 每轮写任务日志"""
+    """训练循环回调: 每轮写NasMetric并更新任务进度; 每轮检查任务是否被取消; 每轮写任务日志
+    phase: search=架构搜索 retrain=重训评估, 指标分阶段存储"""
 
-    def __init__(self, task_id, total_epochs, task_logger=None):
+    def __init__(self, task_id, total_epochs, task_logger=None, phase="search"):
         self.task_id = task_id
         self.total_epochs = total_epochs
         self.task_logger = task_logger
+        self.phase = phase
 
     def log(self, msg, *args):
         """写任务日志文件(供前端实时查看), 未配置logger时静默"""
@@ -37,6 +40,7 @@ class TaskCallbacks:
         close_old_connections()
         NasMetric.objects.update_or_create(
             task_id=self.task_id,
+            phase=self.phase,
             epoch=epoch,
             defaults={
                 "train_loss": metrics.get("train_loss"),
@@ -81,16 +85,17 @@ def run(task_id):
 
     try:
         NasTask.objects.filter(id=task_id).update(
-            status="running", started_time=timezone.now(), last_heartbeat_time=timezone.now(),
+            status="running", current_phase="search",
+            started_time=timezone.now(), last_heartbeat_time=timezone.now(),
             progress=0, error_msg=None,
         )
         total_epochs = task.total_epochs or int(task.params.get("epochs", 1))
         task_logger.info(
-            "========== 任务开始 | 算法:%s | 数据集:%s | 总轮次:%s ==========",
+            "========== 架构搜索开始 | 算法:%s | 数据集:%s | 总轮次:%s ==========",
             task.algorithm.name, task.dataset.name, total_epochs,
         )
         task_logger.info("任务参数: %s", task.params)
-        callbacks = TaskCallbacks(task_id, total_epochs, task_logger=task_logger)
+        callbacks = TaskCallbacks(task_id, total_epochs, task_logger=task_logger, phase="search")
         result = run_search(task, task.params, callbacks)
 
         genotype = result["genotype"]
@@ -129,6 +134,71 @@ def run(task_id):
     except Exception as e:
         logger.exception("NAS task %s failed", task_id)
         task_logger.error("任务执行失败: %s", e)
+        task_logger.error(traceback.format_exc())
+        NasTask.objects.filter(id=task_id).update(
+            status="failed",
+            error_msg=f"{e}\n{traceback.format_exc()}"[:2000],
+            finished_time=timezone.now(),
+        )
+    finally:
+        close_task_logger(task_id)
+        close_old_connections()
+
+
+def run_retrain(task_id):
+    """重训评估入口: 按搜索产出的genotype构建派生网络从头训练, 以测试集精度评估架构"""
+    close_old_connections()
+    try:
+        task = NasTask.objects.select_related("algorithm", "dataset").get(id=task_id)
+    except NasTask.DoesNotExist:
+        return
+
+    result = NasResult.objects.filter(task_id=task_id).first()
+    if not result or not result.genotype:
+        NasTask.objects.filter(id=task_id).update(
+            status="failed", error_msg="无搜索出的架构(genotype), 请先完成架构搜索", finished_time=timezone.now(),
+        )
+        return
+
+    task_logger, log_path = setup_task_logger(task_id)
+    NasTask.objects.filter(id=task_id).update(log_path=log_path)
+
+    try:
+        NasTask.objects.filter(id=task_id).update(
+            status="running", current_phase="retrain",
+            started_time=timezone.now(), last_heartbeat_time=timezone.now(),
+            progress=0, error_msg=None,
+        )
+        params = task.retrain_params or {}
+        total_epochs = int(params.get("epochs", 1))
+        task_logger.info(
+            "========== 重训评估开始 | 算法:%s | 数据集:%s | 总轮次:%s ==========",
+            task.algorithm.name, task.dataset.name, total_epochs,
+        )
+        task_logger.info("重训参数: %s", params)
+        callbacks = TaskCallbacks(task_id, total_epochs, task_logger=task_logger, phase="retrain")
+        ret = _run_retrain(task, params, callbacks, result.genotype)
+
+        NasResult.objects.filter(task_id=task_id).update(
+            eval_best_acc=ret["best_acc"],
+            eval_best_epoch=ret["best_epoch"],
+            model_path=ret.get("model_rel_path"),
+        )
+        NasTask.objects.filter(id=task_id).update(
+            status="success", progress=100, finished_time=timezone.now()
+        )
+        task_logger.info(
+            "========== 重训完成 | 测试集最优准确率:%s%% | 最优轮次:%s | 参数量:%sM ==========",
+            ret["best_acc"], ret["best_epoch"], ret["params_m"],
+        )
+        logger.info("NAS task %s retrain success, eval_best_acc=%s", task_id, ret["best_acc"])
+    except TaskCancelled:
+        NasTask.objects.filter(id=task_id).update(status="cancelled", finished_time=timezone.now())
+        task_logger.info("========== 重训任务已被取消 ==========")
+        logger.info("NAS task %s retrain cancelled", task_id)
+    except Exception as e:
+        logger.exception("NAS task %s retrain failed", task_id)
+        task_logger.error("重训执行失败: %s", e)
         task_logger.error(traceback.format_exc())
         NasTask.objects.filter(id=task_id).update(
             status="failed",

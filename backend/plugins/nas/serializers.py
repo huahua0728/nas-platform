@@ -35,6 +35,11 @@ class NasTaskSerializer(CustomModelSerializer):
     dataset_name = serializers.CharField(source="dataset.name", read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     creator_name = serializers.CharField(source="creator.name", read_only=True, default=None)
+    # 是否已有搜索出的架构: 供前端判断"重训"按钮是否显示
+    has_genotype = serializers.SerializerMethodField(read_only=True)
+
+    def get_has_genotype(self, obj):
+        return bool(getattr(obj, "result", None) and obj.result.genotype)
 
     class Meta:
         model = NasTask

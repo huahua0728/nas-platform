@@ -35,4 +35,8 @@ def execute(task_id):
     import importlib
 
     module = importlib.import_module(module_path)
-    module.run(task_id)
+    # 按当前阶段分发: search=架构搜索 retrain=重训评估
+    if task.current_phase == "retrain":
+        module.run_retrain(task_id)
+    else:
+        module.run(task_id)

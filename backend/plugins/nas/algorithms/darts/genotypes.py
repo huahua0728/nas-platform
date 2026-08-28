@@ -81,3 +81,15 @@ def genotype_to_dict(genotype):
         "reduce": [{"op": op, "from": idx} for op, idx in genotype.reduce],
         "reduce_concat": list(genotype.reduce_concat),
     }
+
+
+def dict_to_genotype(data):
+    """genotype_to_dict的逆操作: 从NasResult.genotype还原Genotype, 供重训评估构建派生网络"""
+    if not data:
+        raise ValueError("genotype为空, 无法构建派生网络")
+    return Genotype(
+        normal=[(e["op"], int(e["from"])) for e in data["normal"]],
+        normal_concat=list(data.get("normal_concat") or range(2, 6)),
+        reduce=[(e["op"], int(e["from"])) for e in data["reduce"]],
+        reduce_concat=list(data.get("reduce_concat") or range(2, 6)),
+    )

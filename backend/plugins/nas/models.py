@@ -31,6 +31,10 @@ class NasAlgorithm(CoreModel):
     framework = models.CharField(max_length=32, default="pytorch", verbose_name="深度学习框架")
     params_schema = models.JSONField(default=dict, verbose_name="参数定义", help_text="JSON Schema, 前端据此动态渲染参数表单")
     default_params = models.JSONField(default=dict, verbose_name="默认参数")
+    retrain_params_schema = models.JSONField(
+        default=dict, verbose_name="重训参数定义",
+        help_text="重训评估阶段(按搜索出的架构从头训练)的参数定义, 前端据此动态渲染表单",
+    )
     entry = models.CharField(max_length=255, null=True, blank=True, verbose_name="入口脚本", help_text="算法训练入口模块路径")
     supported_task_types = models.JSONField(
         default=list, blank=True, verbose_name="支持的任务类型",
@@ -88,6 +92,10 @@ class NasTask(CoreModel):
         ("failed", "失败"),
         ("cancelled", "已取消"),
     )
+    PHASE_CHOICES = (
+        ("search", "架构搜索"),
+        ("retrain", "重训评估"),
+    )
 
     task_name = models.CharField(max_length=100, verbose_name="任务名称")
     algorithm = models.ForeignKey(
@@ -97,6 +105,13 @@ class NasTask(CoreModel):
         to=NasDataset, related_name="tasks", on_delete=models.PROTECT, verbose_name="数据集", db_constraint=False
     )
     params = models.JSONField(default=dict, verbose_name="任务参数", help_text="提交时最终使用的参数")
+    retrain_params = models.JSONField(
+        default=dict, verbose_name="重训参数", help_text="重训评估阶段提交时最终使用的参数",
+    )
+    current_phase = models.CharField(
+        max_length=20, choices=PHASE_CHOICES, default="search", verbose_name="当前阶段",
+        help_text="search=架构搜索 retrain=重训评估",
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="pending", verbose_name="任务状态")
     progress = models.FloatField(default=0, verbose_name="进度(%)", help_text="0-100")
     current_epoch = models.IntegerField(default=0, verbose_name="当前轮次")
@@ -125,6 +140,10 @@ class NasMetric(models.Model):
     """每轮训练指标: 用于前端绘制训练曲线"""
 
     task = models.ForeignKey(to=NasTask, related_name="metrics", on_delete=models.CASCADE, verbose_name="所属任务")
+    phase = models.CharField(
+        max_length=20, choices=NasTask.PHASE_CHOICES, default="search", verbose_name="阶段",
+        help_text="search=架构搜索 retrain=重训评估",
+    )
     epoch = models.IntegerField(verbose_name="轮次")
     train_loss = models.FloatField(null=True, blank=True, verbose_name="训练损失")
     train_acc = models.FloatField(null=True, blank=True, verbose_name="训练准确率(%)")
@@ -137,8 +156,8 @@ class NasMetric(models.Model):
         db_table = table_prefix + "nas_metric"
         verbose_name = "NAS训练指标"
         verbose_name_plural = verbose_name
-        ordering = ["task", "epoch"]
-        unique_together = ("task", "epoch")
+        ordering = ["task", "phase", "epoch"]
+        unique_together = ("task", "phase", "epoch")
 
     def __str__(self):
         return f"task{self.task_id}-epoch{self.epoch}"
@@ -152,8 +171,13 @@ class NasResult(CoreModel):
     )
     genotype = models.JSONField(null=True, blank=True, verbose_name="架构(genotype)", help_text="结构化架构描述, 供前端绘制架构图")
     genotype_text = models.TextField(null=True, blank=True, verbose_name="架构文本", help_text="原始genotype字符串")
-    best_acc = models.FloatField(null=True, blank=True, verbose_name="最优准确率(%)")
-    best_epoch = models.IntegerField(null=True, blank=True, verbose_name="最优轮次")
+    best_acc = models.FloatField(null=True, blank=True, verbose_name="搜索最优准确率(%)")
+    best_epoch = models.IntegerField(null=True, blank=True, verbose_name="搜索最优轮次")
+    eval_best_acc = models.FloatField(
+        null=True, blank=True, verbose_name="重训最优准确率(%)",
+        help_text="按搜索出的架构从头重训后的测试集最优准确率",
+    )
+    eval_best_epoch = models.IntegerField(null=True, blank=True, verbose_name="重训最优轮次")
     params_m = models.FloatField(null=True, blank=True, verbose_name="参数量(M)")
     flops_m = models.FloatField(null=True, blank=True, verbose_name="计算量(MFLOPs)")
     model_path = models.CharField(max_length=500, null=True, blank=True, verbose_name="模型文件路径")

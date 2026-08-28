@@ -11,6 +11,12 @@ export const statusDict = [
 	{ value: 'cancelled', label: '已取消', color: 'warning' },
 ];
 
+// 任务阶段字典: 架构搜索 / 重训评估
+export const phaseDict = [
+	{ value: 'search', label: '架构搜索', color: 'primary' },
+	{ value: 'retrain', label: '重训评估', color: 'success' },
+];
+
 export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOptionsProps): CreateCrudOptionsRet {
 	const pageRequest = async (query: UserPageQuery) => {
 		return await api.GetList(query);
@@ -70,7 +76,7 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 			},
 			rowHandle: {
 				fixed: 'right',
-				width: 340,
+				width: 400,
 				buttons: {
 					view: { show: false },
 					edit: { show: false },
@@ -103,6 +109,17 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 							await api.CancelTask(ctx.row.id);
 							ElMessage.success('任务已取消');
 							crudExpose!.doRefresh();
+						},
+					},
+					retrain: {
+						text: '重训',
+						type: 'text',
+						tooltip: { placement: 'top', content: '按搜索出的架构从头重训, 以测试集精度评估架构' },
+						// 已有搜索结果(架构)且非运行中时可发起重训
+						show: compute((ctx: any) => !!ctx.row.has_genotype && !['pending', 'running'].includes(ctx.row.status)),
+						//@ts-ignore
+						click: (ctx: any) => {
+							context!.openRetrain(ctx.row);
 						},
 					},
 				custom: {
@@ -174,6 +191,13 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 					type: 'dict-select',
 					dict: dict({ data: statusDict }),
 					column: { minWidth: 90, align: 'center' },
+					form: { show: false },
+				},
+				current_phase: {
+					title: '阶段',
+					type: 'dict-select',
+					dict: dict({ data: phaseDict }),
+					column: { minWidth: 100, align: 'center' },
 					form: { show: false },
 				},
 				progress: {

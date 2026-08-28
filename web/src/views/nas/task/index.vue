@@ -2,6 +2,7 @@
 	<fs-page>
 		<fs-crud ref="crudRef" v-bind="crudBinding"></fs-crud>
 		<CreateTask ref="createTaskRef" @success="crudExpose.doRefresh()" />
+		<RetrainDialog ref="retrainRef" @success="crudExpose.doRefresh()" />
 		<Detail ref="detailRef" />
 		<LogViewer ref="logViewerRef" />
 		<Compare ref="compareRef" />
@@ -14,16 +15,19 @@ import { useFs } from '@fast-crud/fast-crud';
 import { createCrudOptions } from './crud';
 import { GetActiveCount } from './api';
 import CreateTask from './CreateTask.vue';
+import RetrainDialog from './RetrainDialog.vue';
 import Detail from './Detail.vue';
 import LogViewer from './LogViewer.vue';
 import Compare from './Compare.vue';
 
 const createTaskRef = ref();
+const retrainRef = ref();
 const detailRef = ref();
 const logViewerRef = ref();
 const compareRef = ref();
 
 const openCreate = () => createTaskRef.value.open();
+const openRetrain = (row: any) => retrainRef.value.open(row);
 const openDetail = (row: any) => detailRef.value.open(row);
 const openLog = (row: any) => logViewerRef.value.open(row);
 const openCompare = (ids?: number[]) => compareRef.value.open(ids);
@@ -33,7 +37,7 @@ const autoRefreshing = ref(false);
 
 const { crudBinding, crudRef, crudExpose } = useFs({
 	createCrudOptions,
-	context: { openCreate, openDetail, openLog, openCompare, autoRefreshing },
+	context: { openCreate, openRetrain, openDetail, openLog, openCompare, autoRefreshing },
 });
 
 let refreshTimer: any = null;

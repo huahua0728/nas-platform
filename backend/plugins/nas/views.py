@@ -21,7 +21,7 @@ from nas.serializers import (
 )
 from nas.algorithms.darts.visualize import render_task_arch_image
 from nas.services import dispatch_task, recover_zombie_tasks
-from nas.validation import validate_compatibility
+from nas.validation import validate_compatibility, validate_params
 
 
 class NasAlgorithmViewSet(CustomModelViewSet):
@@ -70,7 +70,7 @@ class NasTaskViewSet(CustomModelViewSet):
     destroy:删除
     """
 
-    queryset = NasTask.objects.all().select_related("algorithm", "dataset")
+    queryset = NasTask.objects.all().select_related("algorithm", "dataset").prefetch_related("result")
     serializer_class = NasTaskSerializer
     create_serializer_class = NasTaskCreateSerializer
     extra_filter_class = []
@@ -93,11 +93,11 @@ class NasTaskViewSet(CustomModelViewSet):
         if compat_err:
             return ErrorResponse(msg=compat_err)
 
-        # 重置任务状态并清理历史运行数据(重跑场景)
+        # 重置任务状态并清理历史运行数据(重跑场景): 重新搜索会清掉重训阶段的指标与结果
         NasMetric.objects.filter(task_id=pk).delete()
         NasResult.objects.filter(task_id=pk).delete()
         NasTask.objects.filter(id=pk).update(
-            status="pending", progress=0, current_epoch=0,
+            status="pending", progress=0, current_epoch=0, current_phase="search",
             error_msg=None, started_time=None, finished_time=None,
             last_heartbeat_time=None, celery_task_id=None,
         )
@@ -105,6 +105,47 @@ class NasTaskViewSet(CustomModelViewSet):
         # 统一分发: Celery优先(独立worker, Web重启不丢任务), 无Redis自动降级为后台线程
         mode = dispatch_task(task)
         return DetailResponse(msg="任务已提交", data={"id": task.id, "mode": mode})
+
+    @action(methods=["post"], detail=True)
+    def retrain(self, request, pk=None):
+        """提交重训评估: 按搜索产出的架构从头训练, 以测试集精度评估架构真实质量"""
+        task = NasTask.objects.filter(id=pk).select_related("algorithm", "dataset").first()
+        if not task:
+            return ErrorResponse(msg="任务不存在")
+        if task.status in ("running", "pending"):
+            return ErrorResponse(msg="任务正在运行/排队中, 请勿重复提交")
+        if not task.algorithm.status:
+            return ErrorResponse(msg="该算法已停用")
+        result = NasResult.objects.filter(task_id=pk).first()
+        if not result or not result.genotype:
+            return ErrorResponse(msg="该任务尚无搜索出的架构(genotype), 请先完成架构搜索")
+
+        # 用算法重训参数定义的默认值补全, 再校验用户提交的参数
+        schema = task.algorithm.retrain_params_schema or {}
+        merged = {
+            key: rule.get("default")
+            for key, rule in schema.items()
+            if isinstance(rule, dict) and "default" in rule
+        }
+        merged.update(request.data.get("params") or {})
+        errors = validate_params(schema, merged)
+        if errors:
+            return ErrorResponse(msg="; ".join(errors))
+
+        # 清理上一次重训数据, 重置任务状态后分发
+        NasMetric.objects.filter(task_id=pk, phase="retrain").delete()
+        NasResult.objects.filter(task_id=pk).update(
+            eval_best_acc=None, eval_best_epoch=None, model_path=None,
+        )
+        NasTask.objects.filter(id=pk).update(
+            retrain_params=merged, status="pending", current_phase="retrain",
+            progress=0, current_epoch=0, error_msg=None,
+            started_time=None, finished_time=None,
+            last_heartbeat_time=None, celery_task_id=None,
+        )
+
+        mode = dispatch_task(task)
+        return DetailResponse(msg="重训任务已提交", data={"id": task.id, "mode": mode})
 
     @action(methods=["post"], detail=True)
     def cancel(self, request, pk=None):
