@@ -25,6 +25,9 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 				pageRequest,
 				delRequest,
 			},
+			pagination: {
+				show: true,
+			},
 			actionbar: {
 				buttons: {
 					add: { show: false },
