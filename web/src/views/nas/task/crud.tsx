@@ -31,6 +31,30 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 			actionbar: {
 				buttons: {
 					add: { show: false },
+					create: {
+						text: '创建NAS任务',
+						type: 'primary',
+						//@ts-ignore
+						click: () => context!.openCreate(),
+					},
+					compare: {
+						text: '结果对比',
+						type: 'success',
+						//@ts-ignore
+						click: () => context!.openCompare(),
+					},
+					refresh: {
+						text: '刷新',
+						//@ts-ignore
+						click: () => crudExpose!.doRefresh(),
+					},
+					autoHint: {
+						text: '有任务运行中, 列表自动刷新…',
+						type: 'text',
+						class: { 'auto-refresh-hint': true },
+						// 仅存在活动任务时显示
+						show: compute(() => !!context!.autoRefreshing?.value),
+					},
 					recover: {
 						text: '恢复僵尸任务',
 						type: 'text',

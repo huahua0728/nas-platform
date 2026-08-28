@@ -1,11 +1,5 @@
 <template>
 	<fs-page>
-		<el-card shadow="never" style="margin-bottom: 10px">
-			<el-button type="primary" @click="openCreate">创建NAS任务</el-button>
-			<el-button type="success" @click="openCompare()">结果对比</el-button>
-			<el-button @click="crudExpose.doRefresh()">刷新</el-button>
-			<span v-if="autoRefreshing" class="auto-refresh-hint">有任务运行中, 列表自动刷新…</span>
-		</el-card>
 		<fs-crud ref="crudRef" v-bind="crudBinding"></fs-crud>
 		<CreateTask ref="createTaskRef" @success="crudExpose.doRefresh()" />
 		<Detail ref="detailRef" />
@@ -34,10 +28,14 @@ const openDetail = (row: any) => detailRef.value.open(row);
 const openLog = (row: any) => logViewerRef.value.open(row);
 const openCompare = (ids?: number[]) => compareRef.value.open(ids);
 
-const { crudBinding, crudRef, crudExpose } = useFs({ createCrudOptions, context: { openDetail, openLog, openCompare } });
-
 // 列表自动刷新: 存在活动任务(排队/运行中)时每4秒刷新一次进度, 无活动任务则停止
 const autoRefreshing = ref(false);
+
+const { crudBinding, crudRef, crudExpose } = useFs({
+	createCrudOptions,
+	context: { openCreate, openDetail, openLog, openCompare, autoRefreshing },
+});
+
 let refreshTimer: any = null;
 const checkAndRefresh = async () => {
 	try {
@@ -65,9 +63,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.auto-refresh-hint {
-	margin-left: 12px;
-	color: #67c23a;
+/* 动作栏自动刷新提示文字样式 */
+:deep(.auto-refresh-hint) {
+	color: #67c23a !important;
 	font-size: 12px;
 }
 </style>
