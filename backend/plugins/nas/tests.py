@@ -69,6 +69,76 @@ class ValidateParamsTest(SimpleTestCase):
         self.assertEqual(validate_params({}, {"foo": 1}), [])
 
 
+class ResolveDeviceTest(SimpleTestCase):
+    """_resolve_device: 计算设备参数解析(auto/cuda/mps/cpu)"""
+
+    def test_cpu_always_available(self):
+        import torch
+
+        from nas.algorithms.darts.train import _resolve_device
+
+        self.assertEqual(_resolve_device({"device": "cpu"}), torch.device("cpu"))
+        self.assertEqual(_resolve_device({"device": "CPU"}), torch.device("cpu"))
+
+    def test_auto_returns_valid_device(self):
+        from nas.algorithms.darts.train import _resolve_device
+
+        device = _resolve_device({})
+        self.assertIn(device.type, ("cuda", "mps", "cpu"))
+
+    def test_invalid_choice_raises(self):
+        from nas.algorithms.darts.train import _resolve_device
+
+        with self.assertRaises(ValueError):
+            _resolve_device({"device": "tpu"})
+
+    def test_unavailable_device_raises(self):
+        # 显式指定不可用设备应报错(避免静默降级), 可用时跳过对应断言
+        import torch
+
+        from nas.algorithms.darts.train import _resolve_device
+
+        if not torch.cuda.is_available():
+            with self.assertRaises(ValueError):
+                _resolve_device({"device": "cuda"})
+        mps = getattr(torch.backends, "mps", None)
+        if not (mps and mps.is_available()):
+            with self.assertRaises(ValueError):
+                _resolve_device({"device": "mps"})
+
+
+class ArchitectStepTest(SimpleTestCase):
+    """Architect.step: 一阶/二阶架构更新(含极小层数时未使用alpha的补零回归)"""
+
+    def _build(self, layers):
+        import torch
+        import torch.nn as nn
+
+        from nas.algorithms.darts.architect import Architect
+        from nas.algorithms.darts.ops import Network
+
+        torch.manual_seed(0)
+        model = Network(4, 10, layers, nn.CrossEntropyLoss(), in_channels=1)
+        architect = Architect(model, {}, torch.device("cpu"))
+        optimizer = torch.optim.SGD(model.parameters(), 0.025)
+        x = torch.randn(2, 1, 8, 8)
+        y = torch.randint(0, 10, (2,))
+        return architect, optimizer, x, y
+
+    def test_second_order_small_layers_no_crash(self):
+        # layers=2 时所有细胞均为reduce, alphas_normal不在计算图, 历史版本此处崩溃
+        architect, optimizer, x, y = self._build(layers=2)
+        architect.step(x, y, x, y, 0.025, optimizer, unrolled=True)
+
+    def test_first_order_small_layers_no_crash(self):
+        architect, optimizer, x, y = self._build(layers=2)
+        architect.step(x, y, x, y, 0.025, optimizer, unrolled=False)
+
+    def test_second_order_normal_layers(self):
+        architect, optimizer, x, y = self._build(layers=4)
+        architect.step(x, y, x, y, 0.025, optimizer, unrolled=True)
+
+
 class ValidateCompatibilityTest(SimpleTestCase):
     """validate_compatibility: 算法 supported_task_types 与数据集 task_type 匹配"""
 

@@ -14,6 +14,11 @@ def _concat(xs):
     return torch.cat([x.view(-1) for x in xs])
 
 
+def _fill_unused_grads(grads, params):
+    """未参与计算图的参数(如极小层数时某类alpha不被使用)梯度为None, 补零保证后续拼接/差分正常"""
+    return [g if g is not None else torch.zeros_like(p) for g, p in zip(grads, params)]
+
+
 class Architect(object):
     def __init__(self, model, args, device):
         self.network_momentum = args.get("momentum", 0.9)
@@ -37,7 +42,12 @@ class Architect(object):
             ).mul_(self.network_momentum)
         except Exception:
             moment = torch.zeros_like(theta)
-        dtheta = _concat(torch.autograd.grad(loss, self.model.parameters())).data + self.network_weight_decay * theta
+        # allow_unused: 极小层数时部分参数可能不在计算图中, 补零梯度避免报错
+        grads = _fill_unused_grads(
+            torch.autograd.grad(loss, self.model.parameters(), allow_unused=True),
+            self.model.parameters(),
+        )
+        dtheta = _concat(grads).data + self.network_weight_decay * theta
         unrolled_model = self._construct_model_from_theta(theta - eta * (moment + dtheta))
         return unrolled_model
 
@@ -58,8 +68,9 @@ class Architect(object):
         unrolled_loss = unrolled_model._loss(input_valid, target_valid)
 
         unrolled_loss.backward()
-        dalpha = [v.grad for v in unrolled_model.arch_parameters()]
-        vector = [v.grad.data for v in unrolled_model.parameters()]
+        arch_params = list(unrolled_model.arch_parameters())
+        dalpha = _fill_unused_grads([v.grad for v in arch_params], arch_params)
+        vector = _fill_unused_grads([v.grad for v in unrolled_model.parameters()], unrolled_model.parameters())
         implicit_grads = self._hessian_vector_product(vector, input_train, target_train)
 
         for g, ig in zip(dalpha, implicit_grads):
@@ -89,15 +100,16 @@ class Architect(object):
     def _hessian_vector_product(self, vector, input, target, r=1e-2):
         """有限差分近似 Hessian-向量积: R 方向扰动权重后对alpha梯度做差分"""
         R = r / _concat(vector).norm()
+        arch_params = list(self.model.arch_parameters())
         for p, v in zip(self.model.parameters(), vector):
             p.data.add_(v, alpha=R)
         loss = self.model._loss(input, target)
-        grads_p = torch.autograd.grad(loss, self.model.arch_parameters())
+        grads_p = _fill_unused_grads(torch.autograd.grad(loss, arch_params, allow_unused=True), arch_params)
 
         for p, v in zip(self.model.parameters(), vector):
             p.data.sub_(v, alpha=2 * R)
         loss = self.model._loss(input, target)
-        grads_n = torch.autograd.grad(loss, self.model.arch_parameters())
+        grads_n = _fill_unused_grads(torch.autograd.grad(loss, arch_params, allow_unused=True), arch_params)
 
         for p, v in zip(self.model.parameters(), vector):
             p.data.add_(v, alpha=R)

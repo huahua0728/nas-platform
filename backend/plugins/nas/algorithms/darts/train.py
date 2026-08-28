@@ -74,6 +74,37 @@ class TaskCancelled(Exception):
     """任务被用户取消时抛出"""
 
 
+def _resolve_device(params):
+    """
+    解析计算设备: 参数device支持 auto/cuda/mps/cpu
+    - auto(默认): CUDA优先; MPS仅在Apple Silicon(arm64)启用(Intel Mac的Metal显存受限易OOM); 否则CPU
+    - cuda/mps: 用户显式指定, 不可用时直接报错(避免静默降级导致误判性能)
+    """
+    choice = str(params.get("device", "auto")).lower()
+    if choice == "cuda":
+        if not torch.cuda.is_available():
+            raise ValueError("参数[计算设备]=cuda, 但当前环境CUDA不可用")
+        return torch.device("cuda")
+    if choice == "mps":
+        mps = getattr(torch.backends, "mps", None)
+        if not (mps and mps.is_available()):
+            raise ValueError("参数[计算设备]=mps, 但当前环境MPS不可用")
+        return torch.device("mps")
+    if choice == "cpu":
+        return torch.device("cpu")
+    if choice != "auto":
+        raise ValueError(f"参数[计算设备]取值无效: {choice}, 可选 auto/cuda/mps/cpu")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if (
+        platform.machine() == "arm64"
+        and getattr(torch.backends, "mps", None)
+        and torch.backends.mps.is_available()
+    ):
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
 def _get_data_loaders(dataset, params, data_root):
     """构建数据加载器: 训练集按train_portion切分为 训练/验证(DARTS标准做法)"""
     code = dataset.code if dataset else "cifar10"
@@ -106,10 +137,11 @@ def _get_data_loaders(dataset, params, data_root):
 
 
 def _train_one_epoch(train_queue, valid_queue, model, architect, criterion, optimizer, device, lr,
-                     callbacks=None, max_batches=None):
+                     callbacks=None, max_batches=None, unrolled=True):
     """一个epoch: 每个batch先用验证集更新alpha, 再用训练集更新w
     max_batches: 限制本epoch最多训练多少个batch(CPU快速验证用)
     callbacks: 每5个batch检查一次任务是否被取消, 保证取消能及时响应
+    unrolled: True=二阶近似(精度高, 每batch需额外前向/反向各一次); False=一阶近似(约快一倍)
     """
     objs = AvgrageMeter()
     top1 = AvgrageMeter()
@@ -133,7 +165,7 @@ def _train_one_epoch(train_queue, valid_queue, model, architect, criterion, opti
         input_search = input_search.to(device)
         target_search = target_search.to(device)
 
-        architect.step(input, target, input_search, target_search, lr, optimizer, unrolled=True)
+        architect.step(input, target, input_search, target_search, lr, optimizer, unrolled=unrolled)
 
         optimizer.zero_grad()
         logits = model(input)
@@ -182,20 +214,10 @@ def run_search(task, params, callbacks):
     :param callbacks: 需实现 on_epoch(epoch, metrics_dict) 与 is_cancelled()
     :return: dict(genotype, best_acc, best_epoch, params_m)
     """
-    # 设备选择: CUDA优先; MPS仅在Apple Silicon(arm64)启用(Intel Mac的Metal显存受限易OOM); 否则CPU
-    if torch.cuda.is_available():
-        device = torch.device("cuda")
+    device = _resolve_device(params)
+    if device.type == "cuda":
         cudnn.benchmark = True
         cudnn.enabled = True
-    elif (
-        platform.machine() == "arm64"
-        and getattr(torch.backends, "mps", None)
-        and torch.backends.mps.is_available()
-    ):
-        device = torch.device("mps")
-    else:
-        device = torch.device("cpu")
-    use_cuda = device.type == "cuda"
     torch.manual_seed(params.get("seed", 2))
     np.random.seed(params.get("seed", 2))
 
@@ -205,11 +227,16 @@ def run_search(task, params, callbacks):
     learning_rate = float(params.get("learning_rate", 0.025))
     momentum = float(params.get("momentum", 0.9))
     weight_decay = float(params.get("weight_decay", 3e-4))
+    # 一阶近似开关: 默认False(二阶, DARTS论文标准); 开启后省去虚拟权重更新与隐式梯度, CPU上约提速一倍
+    unrolled = not bool(params.get("first_order", False))
 
     train_queue, valid_queue, in_channels = _get_data_loaders(task.dataset, params, None)
     num_classes = task.dataset.num_classes if task.dataset else 10
     if hasattr(callbacks, "log"):
-        callbacks.log("计算设备: %s | 输入通道: %s | 类别数: %s", device, in_channels, num_classes)
+        callbacks.log(
+            "计算设备: %s | 近似方式: %s | 输入通道: %s | 类别数: %s",
+            device, "二阶" if unrolled else "一阶", in_channels, num_classes,
+        )
 
     criterion = nn.CrossEntropyLoss().to(device)
     model = Network(init_channels, num_classes, layers, criterion, in_channels=in_channels)
@@ -233,7 +260,7 @@ def run_search(task, params, callbacks):
         max_batches = params.get("max_batches")
         train_loss, train_acc = _train_one_epoch(
             train_queue, valid_queue, model, architect, criterion, optimizer, device, lr,
-            callbacks=callbacks, max_batches=max_batches,
+            callbacks=callbacks, max_batches=max_batches, unrolled=unrolled,
         )
         valid_loss, valid_acc = _infer(valid_queue, model, criterion, device, max_batches=max_batches)
         scheduler.step()
