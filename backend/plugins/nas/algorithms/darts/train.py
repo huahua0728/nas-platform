@@ -14,6 +14,7 @@ import numpy as np
 import torch
 import torch.backends.cudnn as cudnn
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.utils
 import torchvision.datasets as dset
 import torchvision.transforms as transforms
@@ -21,6 +22,7 @@ import torchvision.transforms as transforms
 from application import settings as app_settings
 
 from .architect import Architect
+from .genotypes import PRIMITIVES
 from .ops import Network
 from .utils import AvgrageMeter, Cutout, accuracy, count_parameters_m
 
@@ -72,6 +74,21 @@ DATASET_BUILDERS = {
 
 class TaskCancelled(Exception):
     """任务被用户取消时抛出"""
+
+
+def _alpha_snapshot(model):
+    """
+    架构参数快照: 每条边对候选算子的softmax概率(每轮存一份, 供前端绘制演化热力图)
+    结构: {ops: 算子名列表, normal: 14x8矩阵, reduce: 14x8矩阵}
+    """
+    with torch.no_grad():
+        normal = F.softmax(model.alphas_normal, dim=-1).cpu().numpy()
+        reduce_ = F.softmax(model.alphas_reduce, dim=-1).cpu().numpy()
+    return {
+        "ops": list(PRIMITIVES),
+        "normal": np.round(normal, 4).tolist(),
+        "reduce": np.round(reduce_, 4).tolist(),
+    }
 
 
 def _resolve_device(params):
@@ -269,13 +286,17 @@ def run_search(task, params, callbacks):
             best_acc = valid_acc
             best_epoch = epoch + 1
 
-        # 上报本轮指标(写NasMetric + 更新任务进度)
+        # 上报本轮指标(写NasMetric + 更新任务进度); alphas快照供前端绘制架构演化热力图
         callbacks.on_epoch(epoch + 1, {
             "train_loss": round(train_loss, 4),
             "train_acc": round(train_acc, 2),
             "val_loss": round(valid_loss, 4),
             "val_acc": round(valid_acc, 2),
-            "extra": {"lr": lr, "epoch_time_s": round(time.time() - start, 1)},
+            "extra": {
+                "lr": lr,
+                "epoch_time_s": round(time.time() - start, 1),
+                "alphas": _alpha_snapshot(model),
+            },
         })
 
         if callbacks.is_cancelled():

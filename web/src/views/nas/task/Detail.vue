@@ -38,6 +38,23 @@
 				<div ref="accChartRef" style="height: 260px"></div>
 			</template>
 
+			<!-- 架构演化热力图: 展示搜索过程中各算子权重如何收敛(仅新任务记录alpha快照) -->
+			<template v-if="hasAlphas">
+				<el-divider content-position="left">架构演化热力图</el-divider>
+				<div style="display: flex; gap: 12px; align-items: center; margin-bottom: 12px; flex-wrap: wrap">
+					<el-radio-group v-model="heatCell" size="small">
+						<el-radio-button value="normal">normal细胞</el-radio-button>
+						<el-radio-button value="reduce">reduce细胞</el-radio-button>
+					</el-radio-group>
+					<el-radio-group v-model="heatView" size="small">
+						<el-radio-button value="op">算子权重演化</el-radio-button>
+						<el-radio-button value="edge">边级演化</el-radio-button>
+					</el-radio-group>
+					<span style="color: #909399; font-size: 12px">{{ heatViewHint }}</span>
+				</div>
+				<div ref="heatChartRef" style="height: 340px"></div>
+			</template>
+
 			<el-divider content-position="left">搜索结果</el-divider>
 			<el-empty v-if="!result" description="暂无结果(任务完成后生成)" :image-size="60" />
 			<el-descriptions v-else :column="2" border>
@@ -96,6 +113,107 @@ const phases = computed(() => Array.from(new Set(metrics.value.map((m: any) => m
 const activePhase = ref('search');
 const phaseMetrics = computed(() => metrics.value.filter((m: any) => (m.phase || 'search') === activePhase.value));
 const phaseLabel = (p: string) => (p === 'retrain' ? '重训评估' : '架构搜索');
+
+// ============ 架构演化热力图 ============
+const heatChartRef = ref();
+let heatChart: any = null;
+const heatCell = ref<'normal' | 'reduce'>('normal');
+const heatView = ref<'op' | 'edge'>('op');
+
+// 含alpha快照的搜索期指标(每轮一份softmax概率矩阵)
+const alphaMetrics = computed(() =>
+	metrics.value.filter((m: any) => (m.phase || 'search') === 'search' && m.extra?.alphas?.normal)
+);
+const hasAlphas = computed(() => alphaMetrics.value.length > 0);
+const heatViewHint = computed(() =>
+	heatView.value === 'op' ? '每条边对各算子的平均概率, 观察哪类算子逐渐占优' : '每条边每轮的胜出算子, 观察架构如何收敛'
+);
+
+// DARTS细胞14条边: 中间节点2~5分别接收其前所有节点的输入
+const edgeLabels = (() => {
+	const labels: string[] = [];
+	for (let i = 0; i < 4; i++) for (let n = 0; n < 2 + i; n++) labels.push(`${n}→${i + 2}`);
+	return labels;
+})();
+
+// 边级演化视图的8种算子配色(与算子一一对应)
+const OP_COLORS = ['#909399', '#f56c6c', '#e6a23c', '#67c23a', '#409eff', '#7c4dff', '#00bcd4', '#f06292'];
+
+const renderHeatmap = () => {
+	if (!heatChartRef.value || !hasAlphas.value) return;
+	if (!heatChart) heatChart = echarts.init(heatChartRef.value);
+	const ms = alphaMetrics.value;
+	const epochs = ms.map((m: any) => m.epoch);
+	const ops: string[] = ms[0].extra.alphas.ops;
+	const data: number[][] = [];
+	let yData: string[];
+	let visualMap: any;
+	if (heatView.value === 'op') {
+		// 算子权重演化: 每轮每个算子在全部边上的平均概率
+		yData = ops;
+		ms.forEach((m: any, xi: number) => {
+			const matrix: number[][] = m.extra.alphas[heatCell.value] || [];
+			ops.forEach((_op: string, yi: number) => {
+				const avg = matrix.reduce((s, row) => s + (row[yi] || 0), 0) / (matrix.length || 1);
+				data.push([xi, yi, Number(avg.toFixed(4))]);
+			});
+		});
+		visualMap = {
+			min: 0,
+			// 平均概率通常远低于1, 色阶上限取数据最大值以拉开对比
+			max: Math.max(0.2, ...data.map((d) => d[2])),
+			calculable: true,
+			orient: 'horizontal',
+			left: 'center',
+			bottom: 0,
+			text: ['高', '低'],
+			inRange: { color: ['#ebeef5', '#a0cfff', '#409eff', '#1d4ed8'] },
+		};
+	} else {
+		// 边级演化: 每轮每条边的胜出算子(argmax), 离散着色
+		yData = edgeLabels;
+		ms.forEach((m: any, xi: number) => {
+			const matrix: number[][] = m.extra.alphas[heatCell.value] || [];
+			matrix.forEach((row, yi) => {
+				data.push([xi, yi, row.indexOf(Math.max(...row))]);
+			});
+		});
+		visualMap = {
+			type: 'piecewise',
+			pieces: ops.map((op, i) => ({ value: i, label: op, color: OP_COLORS[i] })),
+			orient: 'horizontal',
+			left: 'center',
+			bottom: 0,
+		};
+	}
+	heatChart.setOption(
+		{
+			title: {
+				text: `${heatCell.value}细胞 · ${heatView.value === 'op' ? '算子权重演化' : '边级演化'}`,
+				textStyle: { fontSize: 14 },
+			},
+			tooltip: {
+				position: 'top',
+				formatter: (p: any) => {
+					const [xi, yi, v] = p.value;
+					if (heatView.value === 'op') return `epoch ${epochs[xi]}<br/>${ops[yi]}: ${(v * 100).toFixed(1)}%`;
+					return `epoch ${epochs[xi]}<br/>边 ${edgeLabels[yi]} → ${ops[v]}`;
+				},
+			},
+			grid: { left: 70, right: 20, top: 50, bottom: heatView.value === 'op' ? 70 : 90 },
+			xAxis: { type: 'category', name: 'epoch', data: epochs, splitArea: { show: true } },
+			yAxis: { type: 'category', data: yData, splitArea: { show: true } },
+			visualMap,
+			series: [{ type: 'heatmap', data, emphasis: { itemStyle: { borderColor: '#333', borderWidth: 1 } } }],
+		},
+		{ notMerge: true }
+	);
+};
+
+watch([heatCell, heatView], async () => {
+	await nextTick();
+	renderHeatmap();
+});
 
 const statusTagType = (status: string) => {
 	const map: Record<string, string> = { pending: 'info', running: 'primary', success: 'success', failed: 'danger', cancelled: 'warning' };
@@ -171,6 +289,7 @@ const poll = async () => {
 		result.value = (resultRes.data || [])[0] || null;
 		await nextTick();
 		if (phaseMetrics.value.length) renderCharts();
+		if (hasAlphas.value) renderHeatmap();
 		if (!isActive.value) stop();
 	} catch (e) {
 		// 单次轮询失败忽略, 下次继续
@@ -190,6 +309,8 @@ const open = async (row: any) => {
 	result.value = null;
 	// 默认展示任务当前阶段的曲线(重训中的任务直接看重训曲线)
 	activePhase.value = row.current_phase === 'retrain' ? 'retrain' : 'search';
+	heatCell.value = 'normal';
+	heatView.value = 'op';
 	visible.value = true;
 	stop();
 	await poll();
@@ -200,6 +321,7 @@ onBeforeUnmount(() => {
 	stop();
 	lossChart?.dispose();
 	accChart?.dispose();
+	heatChart?.dispose();
 });
 
 defineExpose({ open });

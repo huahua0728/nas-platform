@@ -220,6 +220,44 @@ class RenderArchImageTest(SimpleTestCase):
                 render_genotype_image(None, os.path.join(tmp, "y.png"))
 
 
+class AlphaSnapshotTest(SimpleTestCase):
+    """_alpha_snapshot: 每轮架构参数快照(供前端热力图), 校验结构与概率归一"""
+
+    def test_snapshot_structure(self):
+        import torch
+        import torch.nn as nn
+
+        from nas.algorithms.darts.genotypes import PRIMITIVES
+        from nas.algorithms.darts.ops import Network
+        from nas.algorithms.darts.train import _alpha_snapshot
+
+        torch.manual_seed(0)
+        model = Network(4, 10, 4, nn.CrossEntropyLoss(), in_channels=1)
+        snap = _alpha_snapshot(model)
+
+        self.assertEqual(snap["ops"], list(PRIMITIVES))
+        for cell in ("normal", "reduce"):
+            matrix = snap[cell]
+            # steps=4 时每条细胞 2+3+4+5=14 条边, 每边 8 个候选算子
+            self.assertEqual(len(matrix), 14)
+            for row in matrix:
+                self.assertEqual(len(row), 8)
+                # softmax后每行概率和为1(四舍五入到4位允许微小误差)
+                self.assertAlmostEqual(sum(row), 1.0, places=3)
+
+    def test_snapshot_detached_from_graph(self):
+        # 快照应为纯数值, 不携带梯度(避免JSON序列化失败与计算图泄漏)
+        import torch
+        import torch.nn as nn
+
+        from nas.algorithms.darts.ops import Network
+        from nas.algorithms.darts.train import _alpha_snapshot
+
+        model = Network(4, 10, 4, nn.CrossEntropyLoss(), in_channels=1)
+        snap = _alpha_snapshot(model)
+        self.assertIsInstance(snap["normal"][0][0], float)
+
+
 class EvalModelTest(SimpleTestCase):
     """NetworkCNN派生评估网络: 按genotype构建固定网络并前向, 覆盖辅助头两种分支"""
 
