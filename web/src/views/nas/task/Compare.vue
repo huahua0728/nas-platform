@@ -14,7 +14,7 @@
 				<el-option v-for="t in taskOptions" :key="t.id" :label="optionLabel(t)" :value="t.id" />
 			</el-select>
 			<el-button type="primary" :loading="loading" :disabled="selectedIds.length < 2" @click="doCompare">开始对比</el-button>
-			<span class="hint">并排对比各任务的训练曲线、最终指标与搜索架构</span>
+			<span class="hint">搜索精度是超网验证集结果；对比结论请看重训测试集精度</span>
 		</div>
 
 		<template v-if="rows.length">
@@ -24,9 +24,19 @@
 				<el-table-column prop="task_name" label="任务名称" min-width="150" show-overflow-tooltip />
 				<el-table-column prop="algorithm_name" label="算法" width="110" align="center" />
 				<el-table-column prop="dataset_name" label="数据集" width="110" align="center" />
-				<el-table-column label="最优准确率(%)" width="130" align="center">
+				<el-table-column label="搜索准确率(%)" width="140" align="center">
 					<template #default="{ row }">
 						<span :class="{ 'best-val': isBest(row, 'best_acc') }">{{ row.result?.best_acc ?? '-' }}</span>
+						<div class="col-hint">超网验证</div>
+					</template>
+				</el-table-column>
+				<el-table-column label="重训准确率(%)" width="140" align="center">
+					<template #default="{ row }">
+						<template v-if="hasRetrain(row)">
+							<span :class="{ 'best-val': isBest(row, 'eval_best_acc') }">{{ row.result.eval_best_acc }}</span>
+							<div class="col-hint">测试集, 主结论</div>
+						</template>
+						<span v-else class="muted">未重训</span>
 					</template>
 				</el-table-column>
 				<el-table-column label="参数量(M)" width="110" align="center">
@@ -39,18 +49,28 @@
 						<span :class="{ 'best-val': isBest(row, 'flops_m') }">{{ row.result?.flops_m ?? '-' }}</span>
 					</template>
 				</el-table-column>
-				<el-table-column label="最优轮次" width="100" align="center">
+				<el-table-column label="搜索最优轮次" width="120" align="center">
 					<template #default="{ row }">{{ row.result?.best_epoch ?? '-' }}</template>
 				</el-table-column>
-				<el-table-column label="训练轮次" width="100" align="center">
-					<template #default="{ row }">{{ row.current_epoch || 0 }} / {{ row.total_epochs || 0 }}</template>
+				<el-table-column label="重训最优轮次" width="120" align="center">
+					<template #default="{ row }">
+						<template v-if="hasRetrain(row)">{{ row.result.eval_best_epoch ?? '-' }}</template>
+						<span v-else class="muted">未重训</span>
+					</template>
 				</el-table-column>
 			</el-table>
 
-			<!-- 曲线叠加对比 -->
-			<el-divider content-position="left">验证准确率对比</el-divider>
+			<!-- 曲线叠加对比: 按阶段过滤, 避免搜索/重训 epoch 叠在同一条轴上 -->
+			<div class="chart-toolbar">
+				<span class="hint">曲线阶段</span>
+				<el-radio-group v-model="chartPhase" size="small" @change="renderCharts">
+					<el-radio-button value="search">架构搜索</el-radio-button>
+					<el-radio-button value="retrain">重训评估</el-radio-button>
+				</el-radio-group>
+			</div>
+			<el-divider content-position="left">{{ chartPhaseTitle }} · 验证准确率</el-divider>
 			<div ref="accChartRef" style="height: 320px"></div>
-			<el-divider content-position="left">验证损失对比</el-divider>
+			<el-divider content-position="left">{{ chartPhaseTitle }} · 验证损失</el-divider>
 			<div ref="lossChartRef" style="height: 320px"></div>
 
 			<!-- 架构图并排 -->
@@ -74,15 +94,18 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, nextTick, onBeforeUnmount } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
 import * as echarts from 'echarts';
 import { ElMessage } from 'element-plus';
 import { getBaseURL } from '/@/utils/baseUrl';
 import { GetList, GetMetrics, GetResult } from './api';
 
+const HIGHER_BETTER = new Set(['best_acc', 'eval_best_acc']);
+
 const visible = ref(false);
 const loading = ref(false);
 const compared = ref(false);
+const chartPhase = ref<'search' | 'retrain'>('search');
 const taskOptions = ref<any[]>([]);
 const selectedIds = ref<number[]>([]);
 const rows = ref<any[]>([]);
@@ -91,19 +114,26 @@ const lossChartRef = ref();
 let accChart: any = null;
 let lossChart: any = null;
 
+const chartPhaseTitle = computed(() => (chartPhase.value === 'retrain' ? '重训评估(测试集)' : '架构搜索(超网验证)'));
+
 // 下拉选项文案: 任务名(算法/数据集)
 const optionLabel = (t: any) => `${t.task_name} (${t.algorithm_name}/${t.dataset_name})`;
 
 // 架构图完整URL: 后端存media下相对路径, 前端拼API基地址
 const archUrl = (row: any) => (row.result?.arch_image ? getBaseURL('media/' + row.result.arch_image) : '');
 
-// 判断某行某指标是否为参与对比中的最优值, 用于高亮
+const hasRetrain = (row: any) => row.result?.eval_best_acc != null;
+
+// 判断某行某指标是否为参与对比中的最优值; 准确率取最大, 参数量/FLOPs取最小; 未重训不参与重训列高亮
 const isBest = (row: any, key: string) => {
 	const vals = rows.value.map((r) => r.result?.[key]).filter((v) => v != null);
 	if (!vals.length || row.result?.[key] == null) return false;
-	const best = key === 'best_acc' ? Math.max(...vals) : Math.min(...vals);
+	const best = HIGHER_BETTER.has(key) ? Math.max(...vals) : Math.min(...vals);
 	return row.result[key] === best;
 };
+
+const phaseMetrics = (row: any) =>
+	(row.metrics || []).filter((m: any) => (m.phase || 'search') === chartPhase.value);
 
 // 拉取单个任务的指标与结果, 组装成一行对比数据
 const fetchOne = async (id: number) => {
@@ -154,11 +184,11 @@ const renderCharts = () => {
 			type: 'line',
 			smooth: true,
 			showSymbol: false,
-			data: r.metrics.map((m: any) => [m.epoch, pick(m)]),
+			data: phaseMetrics(r).map((m: any) => [m.epoch, pick(m)]),
 		})),
 	});
-	accChart.setOption(buildOption('验证准确率对比', 'acc(%)', (m) => m.val_acc), { notMerge: true });
-	lossChart.setOption(buildOption('验证损失对比', 'loss', (m) => m.val_loss), { notMerge: true });
+	accChart.setOption(buildOption(chartPhaseTitle.value + ' · 验证准确率', 'acc(%)', (m) => m.val_acc), { notMerge: true });
+	lossChart.setOption(buildOption(chartPhaseTitle.value + ' · 验证损失', 'loss', (m) => m.val_loss), { notMerge: true });
 };
 
 // 打开抽屉: 载入全部任务作选项, 可传入预选任务id
@@ -166,6 +196,7 @@ const open = async (presetIds?: number[]) => {
 	visible.value = true;
 	rows.value = [];
 	compared.value = false;
+	chartPhase.value = 'search';
 	selectedIds.value = [];
 	try {
 		const res: any = await GetList({ limit: 999 } as any);
@@ -204,9 +235,24 @@ defineExpose({ open });
 	color: #909399;
 	font-size: 12px;
 }
+.col-hint {
+	color: #909399;
+	font-size: 11px;
+	line-height: 1.2;
+	margin-top: 2px;
+}
+.muted {
+	color: #909399;
+}
 .best-val {
 	color: #67c23a;
 	font-weight: bold;
+}
+.chart-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin: 8px 0 4px;
 }
 .arch-grid {
 	display: flex;

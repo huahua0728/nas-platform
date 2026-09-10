@@ -53,16 +53,16 @@ On top of django-vue3-admin, this repository ships an **out-of-the-box NAS exper
 | Feature | Description |
 | --- | --- |
 | 🧠 Algorithm Management | Register NAS algorithms and define a hyperparameter schema (type/range/default). Ships with [DARTS](https://arxiv.org/abs/1806.09055). |
-| 📦 Dataset Management | Built-in image classification datasets (MNIST / CIFAR10, ...), auto-downloaded on first use. |
+| 📦 Dataset Management | `migrate` / `init` seeds MNIST and CIFAR-10 (`code` must be `mnist` / `cifar10` for DARTS). Empty path auto-downloads on first train. |
 | 🚀 Task Submission | Pick "algorithm + dataset + params" and submit in one click, with automatic parameter validation and algorithm-dataset compatibility checks. |
-| ⚙️ Async Training | Celery-based async execution with live progress and logs, plus heartbeat monitoring. |
-| 📈 Result Visualization | Train/val accuracy & loss curves, the discovered architecture diagram, and multi-task result comparison. |
+| ⚙️ Async Training | Celery when Redis is up (start a Worker); falls back to a background thread if Redis is down. Live progress, logs, heartbeat. |
+| 📈 Result Visualization | Curves, architecture diagram, multi-task compare. Treat retrain test-set accuracy as the main result; search acc is supernet validation. |
 | 🗄️ History Storage | Tasks, metrics and architectures are persisted and can be revisited anytime. |
 | 📝 Operation Logs | Records key operations such as task submission and termination. |
 
 ### 🧪 Integrated Algorithm
 
-- **DARTS** (Differentiable Architecture Search): differentiable architecture search for image classification, supporting second-order / first-order approximation, and exporting the discovered cell structure and architecture diagram.
+- **DARTS** (Differentiable Architecture Search): the only runnable algorithm today. Differentiable search for image classification (first- / second-order), exports the cell and architecture diagram; after search you can retrain the discrete net from scratch on the official test set.
 
 ### 🏃 NAS Quick Start
 
@@ -74,15 +74,15 @@ python3 manage.py migrate
 python3 manage.py init
 
 # 2. Start a Celery worker (for async training)
-celery -A application worker -l info
+celery -A application worker -l info --pool=solo --concurrency=1
 
 # 3. Start the frontend (see the "frontend" section below)
 cd ../web && yarn install && yarn dev
 ```
 
-After logging in, open the **"NAS Platform"** menu on the left: confirm the algorithm and dataset are ready under "Algorithm Management" and "Dataset Management", then click "Create Task" under "Task Management", pick the algorithm, dataset and parameters, and submit. You can then watch training logs, curves and the final architecture in real time on the task detail page, or use "Compare" to compare multiple tasks side by side.
+After login, open **NAS Platform**. MNIST / CIFAR-10 and DARTS should already be seeded. Create a task with the default **Quick verify (CPU)** preset to see curves in a few minutes; use **Mid-range (CPU)** when you want architecture weights to start diverging; switch to **Standard** only for paper-scale settings. If Redis is running you must also start a Celery Worker, otherwise tasks stay queued. Use **Logs → Operation Logs** to review submit/cancel actions. On the compare page, use retrain test-set accuracy as the main metric.
 
-> 💡 On CPU-only machines DARTS search is slow. Start with a small dataset like MNIST and small channels/layers to walk through the flow; a CUDA GPU gives a significant speedup.
+> 💡 On CPU: Quick verify + MNIST to smoke-test the pipeline; Mid-range (15 epochs / 32 batches per epoch) to see architecture evolution. The Standard preset (50 epochs / 16 channels, etc.) is very slow without a GPU.
 
 
 ## core function
@@ -95,10 +95,9 @@ After logging in, open the **"NAS Platform"** menu on the left: confirm the algo
 6. 👨‍🎓User Management: Users are system operators, and this function is mainly used for system user configuration.
 7. 👬API Whitelist: Configure interfaces that do not require permission verification.
 8. 🧑‍🔧Dictionary Management: Maintain frequently used and relatively fixed data in the system.
-9. 🧑‍🔧Region Management: Manage provinces, cities, counties, and districts.
-10. 📁File Management: Unified management of all files, images, etc., on the platform.
-11. 🗓️Operation Logs: Record and query logs for normal system operations and exceptional system information.
-12. 🔌[Plugin Market](https://bbs.django-vue-admin.com/plugMarket.html): Applications and plugins developed based on the Django-Vue-Admin framework.
+9. 📁File Management: Unified management of all files, images, etc., on the platform.
+10. 🗓️Operation Logs: Record and query logs for normal system operations and exceptional system information.
+11. 🔌[Plugin Market](https://bbs.django-vue-admin.com/plugMarket.html): Applications and plugins developed based on the Django-Vue-Admin framework.
 
 ## plugins market 🔌
 
@@ -153,10 +152,10 @@ yarn run dev
  python3 manage.py migrate
 6. Initialization data
  python3 manage.py init
-7. Initialize provincial, municipal and county data:
- python3 manage.py init_area
-8. start backend
+7. start backend
  python3 manage.py runserver 0.0.0.0:8000
+8. In another terminal, start a Celery Worker (required if Redis is running, otherwise NAS tasks stay queued)
+ celery -A application worker -l info --pool=solo --concurrency=1
 or uvicorn :
   uvicorn application.asgi:application --port 8000 --host 0.0.0.0 --workers 8
 ~~~
@@ -174,7 +173,6 @@ docker-compose up -d
 docker exec -ti dvadmin3-django bash
 python manage.py makemigrations 
 python manage.py migrate
-python manage.py init_area
 python manage.py init
 exit
 

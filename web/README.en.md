@@ -107,9 +107,7 @@ npm run dev
  python3 manage.py migrate
 6. Initialization data
  python3 manage.py init
-7. Initialize provincial, municipal and county data:
- python3 manage.py init_area
-8. start backend
+7. start backend
  python3 manage.py runserver 0.0.0.0:8000
 or daphne :
   daphne -b 0.0.0.0 -p 8000 application.asgi:application
@@ -128,7 +126,6 @@ docker-compose up -d
 docker exec -ti dvadmin-django bash
 python manage.py makemigrations 
 python manage.py migrate
-python manage.py init_area
 python manage.py init
 exit
 

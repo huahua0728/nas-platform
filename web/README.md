@@ -141,9 +141,7 @@ npm run dev
 	python3 manage.py migrate
 6. 初始化数据
 	python3 manage.py init
-7. 初始化省市县数据:
-	python3 manage.py init_area
-8. 启动项目
+7. 启动项目
 	python3 manage.py runserver 0.0.0.0:8000
 或使用 daphne :
   daphne -b 0.0.0.0 -p 8000 application.asgi:application
@@ -167,7 +165,6 @@ docker-compose up -d
 docker exec -ti dvadmin-django bash
 python manage.py makemigrations 
 python manage.py migrate
-python manage.py init_area
 python manage.py init
 exit
 

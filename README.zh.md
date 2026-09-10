@@ -86,16 +86,16 @@ github地址：[https://github.com/huge-dream/django-vue3-admin](https://github.
 | 能力 | 说明 |
 | --- | --- |
 | 🧠 算法管理 | 注册 NAS 算法并定义超参数 Schema（类型/范围/默认值），内置 [DARTS](https://arxiv.org/abs/1806.09055) |
-| 📦 数据集管理 | 内置 MNIST / CIFAR10 等常用图像分类数据集，首次使用自动下载 |
+| 📦 数据集管理 | `migrate` / `init` 预置 MNIST、CIFAR-10（`code` 须为 `mnist` / `cifar10` 才能被 DARTS 识别），路径留空时首次训练自动下载 |
 | 🚀 任务提交 | 一键选择「算法 + 数据集 + 参数」提交，自动校验参数合法性与算法-数据集兼容性 |
-| ⚙️ 异步训练 | Celery 异步执行，实时查看训练进度与日志，心跳监测任务存活 |
-| 📈 结果可视化 | 训练/验证准确率与损失曲线、搜索出的架构图、多任务结果对比 |
+| ⚙️ 异步训练 | Redis 可用时走 Celery（需另开 Worker）；无 Redis 时降级为后台线程。实时进度、训练日志、心跳监测 |
+| 📈 结果可视化 | 训练/验证曲线、架构图、多任务对比。对比主结论看重训测试集精度，搜索 acc 是超网验证集结果 |
 | 🗄️ 历史存储 | 任务、指标与架构信息全部持久化，随时回看 |
 | 📝 操作日志 | 记录任务提交、终止等关键操作 |
 
 ### 🧪 已集成算法
 
-- **DARTS**（Differentiable Architecture Search）：面向图像分类的可微分架构搜索，支持二阶 / 一阶近似，可导出搜索得到的 cell 结构与架构图。
+- **DARTS**（Differentiable Architecture Search）：目前唯一可跑通的算法。面向图像分类，支持二阶 / 一阶近似，可导出 cell 结构与架构图；搜索完成后可按该结构从头重训，用测试集评估。
 
 ### 🏃 NAS 快速开始
 
@@ -107,15 +107,15 @@ python3 manage.py migrate
 python3 manage.py init
 
 # 2. 启动 Celery Worker（用于异步训练）
-celery -A application worker -l info
+celery -A application worker -l info --pool=solo --concurrency=1
 
 # 3. 启动前端（详见下方「前端」章节）
 cd ../web && yarn install && yarn dev
 ```
 
-登录后进入左侧 **「NAS 平台」** 菜单：先在「算法管理」「数据集管理」确认算法与数据集就绪，再在「任务管理」点击「创建任务」，选择算法、数据集与参数并提交，即可在任务详情页实时查看训练日志、曲线与最终架构图，也可用「结果对比」横向比较多个任务。
+登录后进入左侧 **「NAS 平台」** 菜单：数据集 MNIST / CIFAR-10 与算法 DARTS 应已预置。在「任务管理」创建任务，默认「快速验证(CPU)」可在数分钟内看到曲线；要看架构权重分开请用「中间档(CPU)」；需要接近论文规模时再切换「标准配置」。提交后须有 Celery Worker 领取任务（只开 Redis 不开 Worker 会一直排队）。详情页可看日志、曲线与架构图，「结果对比」请以重训测试集精度为主结论。侧边栏「日志管理 → 操作日志」可回看提交/取消等操作。
 
-> 💡 在仅有 CPU 的机器上，DARTS 搜索较慢。建议先用 MNIST 等小数据集、较小的 channels/layers 跑通流程；配备 CUDA GPU 可获得显著加速。
+> 💡 仅有 CPU 时：跑通流程用快速验证 + MNIST；看演化用中间档（15 epoch / 每轮 32 batch）。标准配置（50 epoch / 16 通道等）在 CPU 上会非常慢；CUDA GPU 可显著加速。
 
 
 ## 内置功能
@@ -128,10 +128,9 @@ cd ../web && yarn install && yarn dev
 7.  👨‍🎓用户管理：用户是系统操作者，该功能主要完成系统用户配置。
 8.  👬接口白名单：配置不需要进行权限校验的接口。
 9.  🧑‍🔧字典管理：对系统中经常使用的一些较为固定的数据进行维护。
-10.  🧑‍🔧地区管理：对省市县区域进行管理。
-11.  📁附件管理：对平台上所有文件、图片等进行统一管理。
-12.  🗓️操作日志：系统正常操作日志记录和查询；系统异常信息日志记录和查询。
-13.  🔌[插件市场 ](https://bbs.django-vue-admin.com/plugMarket.html)：基于Django-Vue-Admin框架开发的应用和插件。
+10.  📁附件管理：对平台上所有文件、图片等进行统一管理。
+11.  🗓️操作日志：系统正常操作日志记录和查询；系统异常信息日志记录和查询。
+12.  🔌[插件市场 ](https://bbs.django-vue-admin.com/plugMarket.html)：基于Django-Vue-Admin框架开发的应用和插件。
 
 ##  插件市场 🔌
 1. #### [dvadmin3-folw 后台审批流插件](https://bbs.django-vue-admin.com/plugMarket/139.html)
@@ -199,10 +198,10 @@ yarn build
 	python3 manage.py migrate
 6. 初始化数据
 	python3 manage.py init
-7. 初始化省市县数据:
-	python3 manage.py init_area
-8. 启动项目
+7. 启动项目
 	python3 manage.py runserver 0.0.0.0:8000
+8. 另开终端启动 Celery Worker（本机 Redis 已开时必须，否则 NAS 任务会一直排队）
+	celery -A application worker -l info --pool=solo --concurrency=1
 或使用 uvicorn :
   uvicorn application.asgi:application --port 8000 --host 0.0.0.0 --workers 8
 ~~~
@@ -227,7 +226,6 @@ docker-compose up -d
 docker exec -ti dvadmin3-django bash
 python manage.py makemigrations 
 python manage.py migrate
-python manage.py init_area
 python manage.py init
 exit
 

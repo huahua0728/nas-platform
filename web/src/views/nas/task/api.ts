@@ -100,6 +100,24 @@ export function GetActiveCount() {
 	return request({
 		url: apiPrefix + 'active/',
 		method: 'get',
+		timeout: 15000,
+		silent: true,
+	});
+}
+export function GetWorkerStatus() {
+	return request({
+		url: apiPrefix + 'worker_status/',
+		method: 'get',
+		timeout: 15000,
+		silent: true,
+	});
+}
+export function ExportTask(id: number) {
+	return request({
+		url: apiPrefix + id + '/export/',
+		method: 'get',
+		responseType: 'blob',
+		timeout: 30000,
 	});
 }
 // (重新)生成某条结果的架构可视化图

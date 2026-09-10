@@ -107,6 +107,9 @@ function createService() {
 			}
 		},
 		(error) => {
+			if (error?.config?.silent) {
+				return Promise.reject(error);
+			}
 			const status = get(error, 'response.status');
 			switch (status) {
 				case 400:

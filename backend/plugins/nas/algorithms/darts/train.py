@@ -22,9 +22,10 @@ import torchvision.transforms as transforms
 from application import settings as app_settings
 
 from .architect import Architect
-from .genotypes import PRIMITIVES
+from .genotypes import PRIMITIVES, alphas_to_genotype_dict
 from .ops import Network
-from .utils import AvgrageMeter, Cutout, accuracy, count_parameters_m
+from .eval_model import measure_derived_network
+from .utils import AvgrageMeter, Cutout, accuracy
 
 # CIFAR-10 归一化均值/方差(DARTS官方使用值)
 CIFAR_MEAN = (0.49139968, 0.48215827, 0.44653124)
@@ -88,6 +89,7 @@ def _alpha_snapshot(model):
         "ops": list(PRIMITIVES),
         "normal": np.round(normal, 4).tolist(),
         "reduce": np.round(reduce_, 4).tolist(),
+        "genotype": alphas_to_genotype_dict(normal, reduce_),
     }
 
 
@@ -229,7 +231,7 @@ def run_search(task, params, callbacks):
     :param task: NasTask实例
     :param params: 合并后的任务参数字典
     :param callbacks: 需实现 on_epoch(epoch, metrics_dict) 与 is_cancelled()
-    :return: dict(genotype, best_acc, best_epoch, params_m)
+    :return: dict(genotype, best_acc, best_epoch, params_m, flops_m)
     """
     device = _resolve_device(params)
     if device.type == "cuda":
@@ -254,10 +256,14 @@ def run_search(task, params, callbacks):
             "计算设备: %s | 近似方式: %s | 输入通道: %s | 类别数: %s",
             device, "二阶" if unrolled else "一阶", in_channels, num_classes,
         )
+    if hasattr(callbacks, "heartbeat"):
+        callbacks.heartbeat("正在构建搜索网络...")
 
     criterion = nn.CrossEntropyLoss().to(device)
     model = Network(init_channels, num_classes, layers, criterion, in_channels=in_channels)
     model = model.to(device)
+    if hasattr(callbacks, "heartbeat"):
+        callbacks.heartbeat("搜索网络已就绪, 开始训练")
 
     architect = Architect(model, params, device)
     optimizer = torch.optim.SGD(
@@ -271,6 +277,8 @@ def run_search(task, params, callbacks):
     for epoch in range(epochs):
         if callbacks.is_cancelled():
             raise TaskCancelled("任务已被取消")
+        if hasattr(callbacks, "on_epoch_start"):
+            callbacks.on_epoch_start(epoch + 1)
 
         lr = scheduler.get_last_lr()[0]
         start = time.time()
@@ -303,9 +311,25 @@ def run_search(task, params, callbacks):
             raise TaskCancelled("任务已被取消")
 
     genotype = model.genotype()
+    # 参数量/FLOPs 按派生网络(搜索配置)统计, 不是搜索期超网
+    in_size = task.dataset.image_size if task.dataset else 32
+    try:
+        stats = measure_derived_network(
+            genotype,
+            init_channels=init_channels,
+            layers=layers,
+            num_classes=num_classes,
+            in_channels=in_channels,
+            in_size=in_size,
+        )
+    except Exception as exc:
+        stats = {"params_m": None, "flops_m": None}
+        if hasattr(callbacks, "log"):
+            callbacks.log("派生网络参数量/FLOPs统计失败, 已跳过: %s", exc)
     return {
         "genotype": genotype,
         "best_acc": round(best_acc, 2),
         "best_epoch": best_epoch,
-        "params_m": round(count_parameters_m(model), 2),
+        "params_m": stats["params_m"],
+        "flops_m": stats["flops_m"],
     }

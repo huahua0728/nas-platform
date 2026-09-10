@@ -9,6 +9,7 @@ NAS算法平台-任务调度与僵尸任务恢复
 import logging
 import os
 import threading
+import time
 from datetime import timedelta
 
 from django.conf import settings
@@ -19,6 +20,9 @@ logger = logging.getLogger(__name__)
 
 # 心跳超时时间(分钟): 训练循环每5个batch上报一次心跳, 10分钟足够覆盖单轮评估耗时
 NAS_HEARTBEAT_TIMEOUT = getattr(settings, "NAS_HEARTBEAT_TIMEOUT", 10)
+# Worker已不在跑、但库里仍是running: 心跳超过该分钟数即标失败(比整轮心跳超时更短)
+NAS_ORPHAN_TIMEOUT = getattr(settings, "NAS_ORPHAN_TIMEOUT", 2)
+CELERY_WORKER_CMD = "celery -A application worker -l info --pool=solo --concurrency=1"
 
 
 def _redis_available():
@@ -60,6 +64,208 @@ def dispatch_task(task):
     return "thread"
 
 
+def revoke_celery_task(celery_task_id):
+    """从队列撤回尚未执行的Celery任务; 失败只记日志, 不阻断取消(execute入口会再拦一次)"""
+    if not celery_task_id:
+        return
+    try:
+        from application.celery import app
+
+        app.control.revoke(celery_task_id, terminate=False)
+    except Exception as e:
+        logger.warning("撤销Celery任务失败(%s): %s", celery_task_id, e)
+
+
+def mark_task_running(task_id, phase):
+    """
+    将任务切入running。仅 pending/running 可更新, 返回更新行数。
+    排队中已取消时 Worker 领到消息也不会把任务救活。
+    """
+    from nas.models import NasTask
+
+    return NasTask.objects.filter(id=task_id, status__in=["pending", "running"]).update(
+        status="running",
+        current_phase=phase,
+        started_time=timezone.now(),
+        last_heartbeat_time=timezone.now(),
+        progress=0,
+        error_msg=None,
+    )
+
+
+def _celery_busy_ids():
+    """当前 Worker 正在执行/已预取的 NAS 任务 id 与 celery_task_id; inspect 失败返回 None"""
+    try:
+        from application.celery import app
+
+        insp = app.control.inspect(timeout=0.8)
+        buckets = [insp.active(), insp.reserved(), insp.scheduled()]
+    except Exception:
+        return None
+    if all(item is None for item in buckets):
+        return None
+    busy = set()
+    for bucket in buckets:
+        for items in (bucket or {}).values():
+            for item in items or []:
+                cid = item.get("id")
+                if cid:
+                    busy.add(str(cid))
+                args = item.get("args") or []
+                if args:
+                    try:
+                        busy.add(int(args[0]))
+                    except (TypeError, ValueError):
+                        pass
+    return busy
+
+
+def recover_orphan_running_tasks():
+    """
+    Worker 已不在跑该任务(inspect 空), 但库里仍是 running: 标失败, 避免轮次永远 0/N
+    inspect 失败时不处理, 避免误杀正在训练的任务
+    """
+    from nas.models import NasTask
+
+    if not _redis_available():
+        return 0
+    busy = _celery_busy_ids()
+    if busy is None:
+        return 0
+    threshold = timezone.now() - timedelta(minutes=NAS_ORPHAN_TIMEOUT)
+    orphans = list(
+        NasTask.objects.filter(status="running", last_heartbeat_time__lt=threshold)
+    )
+    ids = []
+    for task in orphans:
+        if task.celery_task_id and str(task.celery_task_id) in busy:
+            continue
+        if task.id in busy:
+            continue
+        ids.append(task.id)
+    if not ids:
+        return 0
+    count = NasTask.objects.filter(id__in=ids, status="running").update(
+        status="failed",
+        error_msg="训练进程已退出, 但任务仍停在运行中(常见于默认 prefork Worker 子进程异常)。"
+        f"请用「{CELERY_WORKER_CMD}」重启 Worker 后重新提交。",
+        finished_time=timezone.now(),
+    )
+    if count:
+        logger.info("NAS孤儿任务恢复: 已标记 %s 个无 Worker 的 running 任务为失败", count)
+    return count
+
+
+_WORKER_PING_CACHE = {"at": 0.0, "count": 0}
+_WORKER_PING_TTL = 8
+
+
+def _cached_worker_count():
+    """inspect ping 在 solo 训练时很慢, 短缓存避免任务页每4秒打穿超时"""
+    now = time.monotonic()
+    if now - _WORKER_PING_CACHE["at"] < _WORKER_PING_TTL:
+        return _WORKER_PING_CACHE["count"]
+    try:
+        from application.celery import app
+
+        ping = app.control.inspect(timeout=0.5).ping() or {}
+        count = len(ping)
+    except Exception:
+        count = 0
+    _WORKER_PING_CACHE["at"] = now
+    _WORKER_PING_CACHE["count"] = count
+    return count
+
+
+def get_worker_status():
+    """
+    探测训练执行环境, 供任务页提示「排队是在等 Worker 还是已经在跑」
+    Redis 通但无 Worker: 任务会一直 pending; 无 Redis: 走 Web 进程线程
+    solo 池训练时无法响应 inspect ping, 不能据此判定 Worker 离线
+    """
+    try:
+        recover_zombie_tasks()
+    except Exception:
+        pass
+
+    pending = 0
+    running = 0
+    recent_running = 0
+    try:
+        from nas.models import NasTask
+
+        pending = NasTask.objects.filter(status="pending").count()
+        running = NasTask.objects.filter(status="running").count()
+        recent_hb = timezone.now() - timedelta(minutes=NAS_ORPHAN_TIMEOUT)
+        recent_running = NasTask.objects.filter(
+            status="running", last_heartbeat_time__gte=recent_hb
+        ).count()
+    except Exception:
+        pending = 0
+        running = 0
+        recent_running = 0
+
+    # 只在有心跳已断的 running 任务时才 inspect; 每次探测都 inspect 会把接口拖过 5 秒
+    if running > recent_running:
+        try:
+            recover_orphan_running_tasks()
+        except Exception:
+            pass
+
+    redis_ok = _redis_available()
+    worker_count = 0
+    queued = 0
+    if redis_ok:
+        if recent_running > 0:
+            worker_count = 1
+        else:
+            worker_count = _cached_worker_count()
+        try:
+            import redis as redis_lib
+            from django.conf import settings
+
+            url = f"{settings.REDIS_URL}/{getattr(settings, 'CELERY_BROKER_DB', 2)}"
+            client = redis_lib.Redis.from_url(url, socket_connect_timeout=1, socket_timeout=1)
+            queued = int(client.llen("celery") or 0)
+        except Exception:
+            queued = 0
+
+    if redis_ok and worker_count == 0 and recent_running == 0:
+        mode, hint, level = (
+            "celery",
+            "Redis 已连接, 但未检测到 Celery Worker。提交后会一直排队。"
+            f"请另开终端执行: {CELERY_WORKER_CMD}",
+            "warning",
+        )
+    elif redis_ok:
+        mode, hint, level = "celery", "", "success"
+        if running:
+            hint = f"Worker 在线, {running} 个任务训练中。"
+            if pending or queued:
+                hint += f" 另有排队 {pending} 个, 队列约 {queued} 条。"
+        elif queued or pending:
+            hint = f"Worker 在线, 队列约 {queued} 条, 排队中任务 {pending} 个"
+            level = "info"
+    else:
+        mode, hint, level = (
+            "thread",
+            "未连接 Redis, 任务在网站进程的后台线程中执行; 重启后端会中断训练。",
+            "info",
+        )
+
+    return {
+        "redis": redis_ok,
+        "mode": mode,
+        "worker_online": worker_count > 0 or recent_running > 0 or (not redis_ok),
+        "worker_count": worker_count,
+        "queued": queued,
+        "pending": pending,
+        "running": running,
+        "hint": hint,
+        "level": level,
+    }
+
+
 def recover_zombie_tasks():
     """
     僵尸任务恢复: 将心跳超时的running任务标记为失败
@@ -77,7 +283,8 @@ def recover_zombie_tasks():
     )
     count = zombies.update(
         status="failed",
-        error_msg=f"任务心跳超时{NAS_HEARTBEAT_TIMEOUT}分钟(服务可能重启或进程异常退出), 已自动标记失败, 可重新提交",
+        error_msg=f"任务心跳超时{NAS_HEARTBEAT_TIMEOUT}分钟(服务可能重启或进程异常退出), 已自动标记失败, 可重新提交。"
+        f"请确认 Worker 使用: {CELERY_WORKER_CMD}",
         finished_time=timezone.now(),
     )
     if count:

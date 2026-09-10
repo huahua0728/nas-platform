@@ -61,6 +61,58 @@ class Cutout(object):
         return img
 
 
-def count_parameters_m(model):
-    """统计模型参数量(单位: 百万M)"""
-    return sum(p.numel() for p in model.parameters()) / 1e6
+def count_parameters_m(model, exclude_prefixes=()):
+    """
+    统计模型参数量(单位: 百万M)
+    exclude_prefixes: 排除的参数名前缀, 如 ("auxiliary_head",) 不计辅助分类头
+    """
+    total = 0
+    for name, p in model.named_parameters():
+        if exclude_prefixes and any(name == prefix or name.startswith(prefix + ".") for prefix in exclude_prefixes):
+            continue
+        total += p.numel()
+    return total / 1e6
+
+
+def count_flops_m(model, input_size):
+    """
+    统计一次前向的计算量(单位: MFLOPs)
+    口径: Conv2d/Linear 的乘加计为 2 FLOPs; BN/激活/池化不计; 在 eval() 下统计(辅助头不参与)
+    :param input_size: (C, H, W)
+    """
+    import torch.nn as nn
+
+    flops = [0]
+
+    def _conv_hook(module, _inp, out):
+        n, c_out, h, w = out.shape
+        kh, kw = module.kernel_size
+        cin_per_group = module.in_channels // module.groups
+        flops[0] += 2 * n * c_out * h * w * cin_per_group * kh * kw
+        if module.bias is not None:
+            flops[0] += n * c_out * h * w
+
+    def _linear_hook(module, _inp, out):
+        n = out.shape[0]
+        flops[0] += 2 * n * module.in_features * module.out_features
+        if module.bias is not None:
+            flops[0] += n * module.out_features
+
+    hooks = []
+    for module in model.modules():
+        if isinstance(module, nn.Conv2d):
+            hooks.append(module.register_forward_hook(_conv_hook))
+        elif isinstance(module, nn.Linear):
+            hooks.append(module.register_forward_hook(_linear_hook))
+
+    was_training = model.training
+    model.eval()
+    device = next(model.parameters()).device
+    dummy = torch.zeros(1, *input_size, device=device)
+    with torch.no_grad():
+        model(dummy)
+    for hook in hooks:
+        hook.remove()
+    if was_training:
+        model.train()
+    return flops[0] / 1e6

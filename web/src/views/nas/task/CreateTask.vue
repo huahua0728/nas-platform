@@ -24,6 +24,14 @@
 			<!-- 根据算法 params_schema 动态渲染的参数表单 -->
 			<template v-if="selectedAlgorithm">
 				<el-divider content-position="left">算法参数</el-divider>
+				<div v-if="selectedAlgorithm.code === 'darts'" class="preset-row">
+					<el-radio-group v-model="preset" size="small" @change="onPresetChange">
+						<el-radio-button value="quick">快速验证(CPU)</el-radio-button>
+						<el-radio-button value="demo">中间档(CPU)</el-radio-button>
+						<el-radio-button value="paper">标准配置</el-radio-button>
+					</el-radio-group>
+					<span class="preset-hint">{{ DARTS_SEARCH_PRESET_HINTS[preset] }}</span>
+				</div>
 				<el-form-item
 					v-for="(schema, key) in selectedAlgorithm.params_schema"
 					:key="key"
@@ -58,7 +66,8 @@ import { ref, reactive, computed } from 'vue';
 import { ElMessage } from 'element-plus';
 import { GetAll as GetAlgorithms } from '../algorithm/api';
 import { GetAll as GetDatasets } from '../dataset/api';
-import { AddObj } from './api';
+import { AddObj, SubmitTask } from './api';
+import { applyPresetToParams, DARTS_SEARCH_PRESET_HINTS, DARTS_SEARCH_PRESETS, type DartsPreset } from './presets';
 
 const emit = defineEmits(['success']);
 
@@ -68,6 +77,7 @@ const formRef = ref();
 const algorithms = ref<any[]>([]);
 const datasets = ref<any[]>([]);
 const selectedAlgorithm = ref<any>(null);
+const preset = ref<DartsPreset>('quick');
 
 const form = reactive<any>({
 	task_name: '',
@@ -105,14 +115,25 @@ const rules = computed(() => {
 });
 
 // 切换算法时, 用该算法的默认参数填充表单, 并清除旧的参数校验提示
-const onAlgorithmChange = (id: number) => {
-	selectedAlgorithm.value = algorithms.value.find((a) => a.id === id) || null;
+const fillParamsFromAlgorithm = () => {
 	form.params = {};
 	const schema = selectedAlgorithm.value?.params_schema || {};
 	for (const key of Object.keys(schema)) {
 		const def = selectedAlgorithm.value?.default_params?.[key];
 		form.params[key] = def !== undefined ? def : schema[key].default;
 	}
+};
+
+const onPresetChange = () => {
+	if (selectedAlgorithm.value?.code !== 'darts') return;
+	applyPresetToParams(selectedAlgorithm.value.params_schema || {}, form.params, DARTS_SEARCH_PRESETS[preset.value]);
+};
+
+const onAlgorithmChange = (id: number) => {
+	selectedAlgorithm.value = algorithms.value.find((a) => a.id === id) || null;
+	preset.value = 'quick';
+	fillParamsFromAlgorithm();
+	onPresetChange();
 	formRef.value?.clearValidate();
 };
 
@@ -129,6 +150,7 @@ const resetForm = () => {
 	form.dataset = null;
 	form.params = {};
 	selectedAlgorithm.value = null;
+	preset.value = 'quick';
 };
 
 const submit = async () => {
@@ -139,8 +161,10 @@ const submit = async () => {
 	}
 	submitting.value = true;
 	try {
-		await AddObj({ ...form });
-		ElMessage.success('任务创建成功');
+		const res: any = await AddObj({ ...form });
+		const id = res?.data?.id ?? res?.id;
+		if (id) await SubmitTask(id);
+		ElMessage.success('任务已创建并提交执行');
 		visible.value = false;
 		emit('success');
 	} catch (e) {
@@ -152,3 +176,17 @@ const submit = async () => {
 
 defineExpose({ open });
 </script>
+
+<style scoped>
+.preset-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-bottom: 12px;
+	flex-wrap: wrap;
+}
+.preset-hint {
+	color: #909399;
+	font-size: 12px;
+}
+</style>

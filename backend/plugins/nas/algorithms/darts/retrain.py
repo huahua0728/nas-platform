@@ -22,7 +22,7 @@ from application import settings as app_settings
 from .eval_model import NetworkCNN
 from .genotypes import dict_to_genotype
 from .train import CIFAR_MEAN, CIFAR_STD, MNIST_MEAN, MNIST_STD, TaskCancelled, _resolve_device
-from .utils import AvgrageMeter, Cutout, accuracy, count_parameters_m
+from .utils import AvgrageMeter, Cutout, accuracy, count_flops_m, count_parameters_m
 
 # 辅助损失权重, DARTS论文标准值
 AUXILIARY_WEIGHT = 0.4
@@ -142,7 +142,7 @@ def run_retrain(task, params, callbacks, genotype_dict):
     :param params: 重训参数字典
     :param callbacks: 需实现 on_epoch / is_cancelled / log
     :param genotype_dict: NasResult.genotype(搜索产出的架构)
-    :return: dict(best_acc, best_epoch, params_m, model_rel_path)
+    :return: dict(best_acc, best_epoch, params_m, flops_m, model_rel_path)
     """
     device = _resolve_device(params)
     if device.type == "cuda":
@@ -167,6 +167,8 @@ def run_retrain(task, params, callbacks, genotype_dict):
             "重训评估 | 设备: %s | 通道: %s | 层数: %s | 输入: %s | 类别: %s",
             device, init_channels, layers, in_size, num_classes,
         )
+    if hasattr(callbacks, "heartbeat"):
+        callbacks.heartbeat("正在构建评估网络...")
 
     criterion = nn.CrossEntropyLoss().to(device)
     model = NetworkCNN(
@@ -174,6 +176,8 @@ def run_retrain(task, params, callbacks, genotype_dict):
         in_channels=in_channels, drop_path_prob=drop_path_prob, in_size=in_size,
     )
     model = model.to(device)
+    if hasattr(callbacks, "heartbeat"):
+        callbacks.heartbeat("评估网络已就绪, 开始重训")
 
     optimizer = torch.optim.SGD(
         model.parameters(), learning_rate, momentum=0.9, weight_decay=weight_decay,
@@ -186,6 +190,8 @@ def run_retrain(task, params, callbacks, genotype_dict):
     for epoch in range(epochs):
         if callbacks.is_cancelled():
             raise TaskCancelled("任务已被取消")
+        if hasattr(callbacks, "on_epoch_start"):
+            callbacks.on_epoch_start(epoch + 1)
 
         lr = scheduler.get_last_lr()[0]
         start = time.time()
@@ -215,9 +221,16 @@ def run_retrain(task, params, callbacks, genotype_dict):
         if callbacks.is_cancelled():
             raise TaskCancelled("任务已被取消")
 
+    # 重训后回写评估网络口径: 参数量不含辅助头, FLOPs 为 eval() 一次前向
+    try:
+        params_m = round(count_parameters_m(model, exclude_prefixes=("auxiliary_head",)), 2)
+        flops_m = round(count_flops_m(model, (in_channels, in_size, in_size)), 2)
+    except Exception:
+        params_m, flops_m = None, None
     return {
         "best_acc": round(best_acc, 2),
         "best_epoch": best_epoch,
-        "params_m": round(count_parameters_m(model), 2),
+        "params_m": params_m,
+        "flops_m": flops_m,
         "model_rel_path": model_rel,
     }

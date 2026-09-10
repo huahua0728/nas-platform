@@ -3,7 +3,9 @@
 NAS算法平台-视图
 """
 import os
+from urllib.parse import quote
 
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework.decorators import action
 
@@ -20,7 +22,14 @@ from nas.serializers import (
     NasTaskSerializer,
 )
 from nas.algorithms.darts.visualize import render_task_arch_image
-from nas.services import dispatch_task, recover_zombie_tasks
+from nas.export import build_task_export_zip
+from nas.services import (
+    dispatch_task,
+    get_worker_status,
+    recover_orphan_running_tasks,
+    recover_zombie_tasks,
+    revoke_celery_task,
+)
 from nas.validation import validate_compatibility, validate_params
 
 
@@ -96,8 +105,10 @@ class NasTaskViewSet(CustomModelViewSet):
         # 重置任务状态并清理历史运行数据(重跑场景): 重新搜索会清掉重训阶段的指标与结果
         NasMetric.objects.filter(task_id=pk).delete()
         NasResult.objects.filter(task_id=pk).delete()
+        search_epochs = int((task.params or {}).get("epochs") or task.total_epochs or 0)
         NasTask.objects.filter(id=pk).update(
             status="pending", progress=0, current_epoch=0, current_phase="search",
+            total_epochs=search_epochs,
             error_msg=None, started_time=None, finished_time=None,
             last_heartbeat_time=None, celery_task_id=None,
         )
@@ -139,6 +150,7 @@ class NasTaskViewSet(CustomModelViewSet):
         )
         NasTask.objects.filter(id=pk).update(
             retrain_params=merged, status="pending", current_phase="retrain",
+            total_epochs=int(merged.get("epochs") or 0),
             progress=0, current_epoch=0, error_msg=None,
             started_time=None, finished_time=None,
             last_heartbeat_time=None, celery_task_id=None,
@@ -155,13 +167,16 @@ class NasTaskViewSet(CustomModelViewSet):
             return ErrorResponse(msg="任务不存在")
         if task.status not in ("pending", "running"):
             return ErrorResponse(msg=f"任务状态为[{task.get_status_display()}], 无法取消")
+        celery_id = task.celery_task_id
         NasTask.objects.filter(id=pk).update(status="cancelled", finished_time=timezone.now())
+        # 排队中的任务还在Redis里, 必须revoke, 否则Worker稍后仍会领走并开训
+        revoke_celery_task(celery_id)
         return DetailResponse(msg="任务已取消", data={"id": task.id})
 
     @action(methods=["post"], detail=False)
     def recover(self, request):
         """手动恢复僵尸任务: 将心跳超时的运行中任务标记为失败(服务异常重启后可用)"""
-        count = recover_zombie_tasks()
+        count = recover_zombie_tasks() + recover_orphan_running_tasks()
         return DetailResponse(msg=f"已恢复{count}个僵尸任务", data={"count": count})
 
     @action(methods=["get"], detail=True)
@@ -196,6 +211,24 @@ class NasTaskViewSet(CustomModelViewSet):
         """活动任务计数(排队中+运行中): 供前端判断是否需要自动刷新列表"""
         count = NasTask.objects.filter(status__in=["pending", "running"]).count()
         return DetailResponse(data={"count": count})
+
+    @action(methods=["get"], detail=False)
+    def worker_status(self, request):
+        """Celery Worker / Redis / 队列状态, 供任务页提示排队原因"""
+        return DetailResponse(data=get_worker_status())
+
+    @action(methods=["get"], detail=True)
+    def export(self, request, pk=None):
+        """打包下载: genotype / 架构图 / 搜索与重训曲线"""
+        task = NasTask.objects.filter(id=pk).select_related("algorithm", "dataset").first()
+        if not task:
+            return ErrorResponse(msg="任务不存在")
+        payload, filename = build_task_export_zip(task)
+        if not payload:
+            return ErrorResponse(msg="暂无可导出内容(还没有指标或搜索结果)")
+        resp = HttpResponse(payload, content_type="application/zip")
+        resp["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(filename)}"
+        return resp
 
 
 class NasMetricViewSet(CustomModelViewSet):

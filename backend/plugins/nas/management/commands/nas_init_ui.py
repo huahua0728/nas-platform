@@ -10,4 +10,4 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         result = init_nas_ui(Menu, SystemConfig)
-        self.stdout.write(self.style.SUCCESS(f"NAS UI初始化完成: 隐藏{result['hidden']}个非NAS菜单, 标题={result['title']}"))
+        self.stdout.write(self.style.SUCCESS(f"NAS UI初始化完成: 隐藏{result['hidden']}个菜单(保留NAS与操作日志), 标题={result['title']}"))

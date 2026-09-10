@@ -7,6 +7,14 @@
 			show-icon
 			style="margin-bottom: 16px"
 		/>
+		<div v-if="isDarts" class="preset-row">
+			<el-radio-group v-model="preset" size="small" @change="onPresetChange">
+				<el-radio-button value="quick">快速验证(CPU)</el-radio-button>
+				<el-radio-button value="demo">中间档(CPU)</el-radio-button>
+				<el-radio-button value="paper">标准配置</el-radio-button>
+			</el-radio-group>
+			<span class="preset-hint">{{ presetHint }}</span>
+		</div>
 		<el-form ref="formRef" :model="form" :rules="rules" label-width="120px">
 			<template v-if="schema && Object.keys(schema).length">
 				<el-form-item v-for="(s, key) in schema" :key="key" :label="s.label || key" :prop="'params.' + key">
@@ -41,6 +49,14 @@ import { ref, reactive, computed } from 'vue';
 import { ElMessage } from 'element-plus';
 import { GetAll as GetAlgorithms } from '../algorithm/api';
 import { RetrainTask } from './api';
+import {
+	applyPresetToParams,
+	DARTS_PRESET_LABELS,
+	DARTS_RETRAIN_PRESET_HINTS,
+	DARTS_RETRAIN_PRESETS,
+	inferDartsSearchPreset,
+	type DartsPreset,
+} from './presets';
 
 const emit = defineEmits(['success']);
 
@@ -49,6 +65,14 @@ const submitting = ref(false);
 const formRef = ref();
 const taskId = ref<number | null>(null);
 const schema = ref<Record<string, any>>({});
+const isDarts = ref(false);
+const preset = ref<DartsPreset>('quick');
+const matchedPreset = ref<DartsPreset>('quick');
+const presetHint = computed(() => {
+	const same = preset.value === matchedPreset.value;
+	const base = DARTS_RETRAIN_PRESET_HINTS[preset.value];
+	return same ? `已按搜索档位预填「${DARTS_PRESET_LABELS[preset.value]}」, 可直接提交。${base}` : base;
+});
 
 const form = reactive<any>({
 	params: {} as Record<string, any>,
@@ -82,6 +106,14 @@ const resetForm = () => {
 	taskId.value = null;
 	schema.value = {};
 	form.params = {};
+	isDarts.value = false;
+	preset.value = 'quick';
+	matchedPreset.value = 'quick';
+};
+
+const onPresetChange = () => {
+	if (!isDarts.value) return;
+	applyPresetToParams(schema.value, form.params, DARTS_RETRAIN_PRESETS[preset.value]);
 };
 
 // 打开对话框: 拉取算法的重训参数定义, 优先回填上次重训使用的参数, 否则用默认值
@@ -92,9 +124,15 @@ const open = async (row: any) => {
 	const res: any = await GetAlgorithms();
 	const algo = (res.data || []).find((a: any) => a.id === row.algorithm);
 	schema.value = algo?.retrain_params_schema || {};
+	isDarts.value = algo?.code === 'darts';
+	matchedPreset.value = inferDartsSearchPreset(row.params);
+	preset.value = matchedPreset.value;
 	for (const key of Object.keys(schema.value)) {
-		const prev = row.retrain_params?.[key];
-		form.params[key] = prev !== undefined && prev !== null ? prev : schema.value[key].default;
+		form.params[key] = schema.value[key].default;
+	}
+	if (isDarts.value) onPresetChange();
+	if (row.params?.device && Object.prototype.hasOwnProperty.call(form.params, 'device')) {
+		form.params.device = row.params.device;
 	}
 };
 
@@ -120,3 +158,17 @@ const submit = async () => {
 
 defineExpose({ open });
 </script>
+
+<style scoped>
+.preset-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-bottom: 16px;
+	flex-wrap: wrap;
+}
+.preset-hint {
+	color: #909399;
+	font-size: 12px;
+}
+</style>

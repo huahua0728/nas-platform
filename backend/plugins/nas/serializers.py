@@ -37,9 +37,33 @@ class NasTaskSerializer(CustomModelSerializer):
     creator_name = serializers.CharField(source="creator.name", read_only=True, default=None)
     # 是否已有搜索出的架构: 供前端判断"重训"按钮是否显示
     has_genotype = serializers.SerializerMethodField(read_only=True)
+    search_acc = serializers.SerializerMethodField(read_only=True)
+    eval_acc = serializers.SerializerMethodField(read_only=True)
+    phase_total_epochs = serializers.SerializerMethodField(read_only=True)
+
+    def _result(self, obj):
+        try:
+            return obj.result
+        except Exception:
+            return None
 
     def get_has_genotype(self, obj):
-        return bool(getattr(obj, "result", None) and obj.result.genotype)
+        result = self._result(obj)
+        return bool(result and result.genotype)
+
+    def get_search_acc(self, obj):
+        result = self._result(obj)
+        return result.best_acc if result else None
+
+    def get_eval_acc(self, obj):
+        result = self._result(obj)
+        return result.eval_best_acc if result else None
+
+    def get_phase_total_epochs(self, obj):
+        """当前阶段的总轮次: 重训用 retrain_params.epochs, 搜索用 params.epochs"""
+        if obj.current_phase == "retrain":
+            return int((obj.retrain_params or {}).get("epochs") or obj.total_epochs or 0)
+        return int((obj.params or {}).get("epochs") or obj.total_epochs or 0)
 
     class Meta:
         model = NasTask

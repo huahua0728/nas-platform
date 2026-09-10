@@ -2,7 +2,7 @@
 """
 NAS算法平台-Celery异步任务
 训练在独立worker进程执行, 与Web进程解耦, 启动方式:
-    celery -A application worker -l info
+    celery -A application worker -l info --pool=solo --concurrency=1
 任务由 autodiscover_tasks 自动发现(nas 已注册到 INSTALLED_APPS)
 """
 import logging
@@ -14,9 +14,11 @@ from application.celery import app
 logger = logging.getLogger(__name__)
 
 
-@app.task(bind=True, name="nas.run_task")
+@app.task(bind=True, name="nas.run_task", acks_late=True, reject_on_worker_lost=True)
 def run_nas_task(self, task_id):
-    """Celery训练任务入口: 复用统一的算法调度, 并记录Celery任务ID"""
+    """Celery训练任务入口: 复用统一的算法调度, 并记录Celery任务ID
+    acks_late: Worker崩溃后任务回队列, 避免库里仍是running、队列已空
+    """
     from nas.algorithms import execute
     from nas.models import NasTask
 

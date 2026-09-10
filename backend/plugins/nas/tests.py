@@ -16,6 +16,19 @@ from nas.algorithms.darts.genotypes import DARTS_V1, dict_to_genotype, genotype_
 from nas.algorithms.darts.visualize import render_genotype_image
 
 
+class WorkerStatusTest(SimpleTestCase):
+    """get_worker_status: 返回结构完整, 不因探测失败抛错"""
+
+    def test_status_payload_keys(self):
+        from nas.services import get_worker_status
+
+        data = get_worker_status()
+        for key in ("redis", "mode", "worker_online", "worker_count", "queued", "pending", "running", "hint", "level"):
+            self.assertIn(key, data)
+        self.assertIn(data["mode"], ("celery", "thread"))
+        self.assertIn(data["level"], ("success", "warning", "info"))
+
+
 class ValidateParamsTest(SimpleTestCase):
     """validate_params: 依据 params_schema 校验提交参数"""
 
@@ -191,6 +204,20 @@ class GenotypeParseTest(SimpleTestCase):
         # dict_to_genotype 是 genotype_to_dict 的逆操作(重训评估依赖此还原架构)
         self.assertEqual(dict_to_genotype(genotype_to_dict(DARTS_V1)), DARTS_V1)
 
+    def test_parse_alpha_matches_network_genotype(self):
+        import torch
+        import torch.nn as nn
+
+        from nas.algorithms.darts.genotypes import alphas_to_genotype
+        from nas.algorithms.darts.ops import Network
+
+        torch.manual_seed(0)
+        model = Network(4, 10, 4, nn.CrossEntropyLoss(), in_channels=1)
+        with torch.no_grad():
+            normal = torch.softmax(model.alphas_normal, dim=-1).cpu().numpy()
+            reduce_ = torch.softmax(model.alphas_reduce, dim=-1).cpu().numpy()
+        self.assertEqual(alphas_to_genotype(normal, reduce_), model.genotype())
+
     def test_dict_to_genotype_empty_raises(self):
         with self.assertRaises(ValueError):
             dict_to_genotype({})
@@ -236,6 +263,8 @@ class AlphaSnapshotTest(SimpleTestCase):
         snap = _alpha_snapshot(model)
 
         self.assertEqual(snap["ops"], list(PRIMITIVES))
+        self.assertEqual(len(snap["genotype"]["normal"]), 8)
+        self.assertEqual(len(snap["genotype"]["reduce"]), 8)
         for cell in ("normal", "reduce"):
             matrix = snap[cell]
             # steps=4 时每条细胞 2+3+4+5=14 条边, 每边 8 个候选算子
@@ -312,3 +341,68 @@ class EvalModelTest(SimpleTestCase):
             logits, logits_aux = model(torch.randn(2, 3, 32, 32))
         self.assertEqual(tuple(logits.shape), (2, 10))
         self.assertIsNone(logits_aux)
+
+
+class ArchStatsTest(SimpleTestCase):
+    """派生网络参数量/FLOPs: 搜索与重训回写 NasResult 的口径"""
+
+    def test_count_flops_matches_conv_formula(self):
+        import torch.nn as nn
+
+        from nas.algorithms.darts.utils import count_flops_m
+
+        conv = nn.Conv2d(3, 8, 3, padding=1, bias=False)
+        flops_m = count_flops_m(conv, (3, 4, 4))
+        # 2 * N * Cout * H * W * Cin * Kh * Kw
+        expected = 2 * 1 * 8 * 4 * 4 * 3 * 3 * 3 / 1e6
+        self.assertAlmostEqual(flops_m, expected, places=6)
+
+    def test_exclude_auxiliary_head_params(self):
+        import torch.nn as nn
+
+        from nas.algorithms.darts.utils import count_parameters_m
+
+        class Dummy(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.stem = nn.Linear(4, 4)
+                self.auxiliary_head = nn.Linear(4, 10)
+
+        model = Dummy()
+        all_m = count_parameters_m(model)
+        arch_m = count_parameters_m(model, exclude_prefixes=("auxiliary_head",))
+        self.assertGreater(all_m, arch_m)
+        self.assertAlmostEqual(arch_m, count_parameters_m(model.stem), places=6)
+
+    def test_measure_derived_network_returns_both(self):
+        from nas.algorithms.darts.eval_model import measure_derived_network
+
+        stats = measure_derived_network(
+            DARTS_V1,
+            init_channels=4,
+            layers=4,
+            num_classes=10,
+            in_channels=1,
+            in_size=28,
+        )
+        self.assertGreater(stats["params_m"], 0)
+        self.assertGreater(stats["flops_m"], 0)
+
+    def test_derived_params_less_than_supernet(self):
+        # 超网每条边混合全部算子, 派生网络只保留离散边, 参数量应更小
+        import torch.nn as nn
+
+        from nas.algorithms.darts.eval_model import measure_derived_network
+        from nas.algorithms.darts.ops import Network
+        from nas.algorithms.darts.utils import count_parameters_m
+
+        supernet = Network(4, 10, 4, nn.CrossEntropyLoss(), in_channels=1)
+        derived = measure_derived_network(
+            supernet.genotype(),
+            init_channels=4,
+            layers=4,
+            num_classes=10,
+            in_channels=1,
+            in_size=28,
+        )
+        self.assertLess(derived["params_m"], round(count_parameters_m(supernet), 2))

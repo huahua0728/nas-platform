@@ -114,6 +114,26 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 						},
 					},
 				},
+				retrain_params_schema: {
+					title: '重训参数定义',
+					type: 'textarea',
+					column: {
+						minWidth: 180,
+						showOverflowTooltip: true,
+						formatter: (context) => {
+							const schema = context.row.retrain_params_schema || {};
+							const labels = Object.values(schema)
+								.map((v: any) => v?.label)
+								.filter(Boolean);
+							return labels.length ? `${labels.join('、')} (共${labels.length}项)` : '-';
+						},
+					},
+					form: {
+						col: { span: 24 },
+						helper: '重训评估阶段的参数(轮次/通道/设备等), 与搜索参数分开维护',
+						component: { name: SchemaEditor },
+					},
+				},
 				default_params: {
 					title: '默认参数',
 					column: {

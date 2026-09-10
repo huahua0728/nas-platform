@@ -54,13 +54,6 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 						//@ts-ignore
 						click: () => crudExpose!.doRefresh(),
 					},
-					autoHint: {
-						text: '有任务运行中, 列表自动刷新…',
-						type: 'text',
-						class: { 'auto-refresh-hint': true },
-						// 仅存在活动任务时显示
-						show: compute(() => !!context!.autoRefreshing?.value),
-					},
 					recover: {
 						text: '恢复僵尸任务',
 						type: 'text',
@@ -88,8 +81,12 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 						text: '提交',
 						type: 'text',
 						tooltip: { placement: 'top', content: '提交执行该任务' },
-						// 仅 排队/失败/已取消 状态可提交
-						show: compute((ctx: any) => ['pending', 'failed', 'cancelled'].includes(ctx.row.status)),
+						// 失败/已取消可重提; 排队但从未入队(无celery_task_id)也可提交
+						show: compute(
+							(ctx: any) =>
+								['failed', 'cancelled'].includes(ctx.row.status) ||
+								(ctx.row.status === 'pending' && !ctx.row.celery_task_id),
+						),
 						//@ts-ignore
 						click: async (ctx: any) => {
 							await api.SubmitTask(ctx.row.id);
@@ -100,21 +97,28 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 					cancel: {
 						text: '取消',
 						type: 'text',
-						tooltip: { placement: 'top', content: '取消运行中的任务' },
-						// 仅 运行中 状态可取消
-						show: compute((ctx: any) => ['running'].includes(ctx.row.status)),
+						tooltip: {
+							placement: 'top',
+							content: '取消排队或运行中的任务; 排队中会从队列撤回, 不会开始训练',
+						},
+						show: compute((ctx: any) => ['pending', 'running'].includes(ctx.row.status)),
 						//@ts-ignore
 						click: async (ctx: any) => {
-							await ElMessageBox.confirm('确定要取消该任务吗?', '提示', { type: 'warning' });
+							const queued = ctx.row.status === 'pending';
+							await ElMessageBox.confirm(
+								queued ? '确定取消提交吗? 任务将从队列撤回, 不会开始训练。' : '确定要取消该任务吗? 运行中的训练将尽快停止。',
+								'提示',
+								{ type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' },
+							);
 							await api.CancelTask(ctx.row.id);
-							ElMessage.success('任务已取消');
+							ElMessage.success(queued ? '已取消提交' : '任务已取消');
 							crudExpose!.doRefresh();
 						},
 					},
 					retrain: {
 						text: '重训',
 						type: 'text',
-						tooltip: { placement: 'top', content: '按搜索出的架构从头重训, 以测试集精度评估架构' },
+						tooltip: { placement: 'top', content: '按搜索出的架构重训; 默认跟搜索同一档, 可改' },
 						// 已有搜索结果(架构)且非运行中时可发起重训
 						show: compute((ctx: any) => !!ctx.row.has_genotype && !['pending', 'running'].includes(ctx.row.status)),
 						//@ts-ignore
@@ -215,6 +219,26 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 					},
 					form: { show: false },
 				},
+				search_acc: {
+					title: '搜索acc(%)',
+					type: 'text',
+					column: {
+						minWidth: 110,
+						align: 'center',
+						formatter: (context) => (context.row.search_acc != null ? context.row.search_acc : '-'),
+					},
+					form: { show: false },
+				},
+				eval_acc: {
+					title: '重训acc(%)',
+					type: 'text',
+					column: {
+						minWidth: 110,
+						align: 'center',
+						formatter: (context) => (context.row.eval_acc != null ? context.row.eval_acc : '未重训'),
+					},
+					form: { show: false },
+				},
 				epoch_info: {
 					title: '轮次',
 					type: 'text',
@@ -223,7 +247,8 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 						align: 'center',
 						formatter: (context) => {
 							const row = context.row;
-							return `${row.current_epoch || 0} / ${row.total_epochs || 0}`;
+							const total = row.phase_total_epochs || row.total_epochs || 0;
+							return `${row.current_epoch || 0} / ${total}`;
 						},
 					},
 					form: { show: false },

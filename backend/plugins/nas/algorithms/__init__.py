@@ -25,6 +25,9 @@ def execute(task_id):
     except NasTask.DoesNotExist:
         return
 
+    if task.status == "cancelled":
+        return
+
     module_path = ALGORITHM_MODULES.get(task.algorithm.code)
     if not module_path:
         NasTask.objects.filter(id=task_id).update(

@@ -8,6 +8,8 @@ django.setup()
 
 from dvadmin.system.models import Menu, SystemConfig
 
+from nas.builtin import ensure_builtin_datasets
+from nas.models import NasDataset
 from nas.ui_config import init_nas_ui
 
 
@@ -19,6 +21,7 @@ class Initialize:
 
     def run(self):
         init_nas_ui(Menu, SystemConfig)
+        ensure_builtin_datasets(NasDataset)
 
 
 if __name__ == "__main__":

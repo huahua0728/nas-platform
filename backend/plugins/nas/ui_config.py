@@ -1,4 +1,6 @@
 NAS_TOP_PATH = '/nas'
+LOG_TOP_PATH = '/log'
+OPERATION_LOG_PATH = '/operationLog'
 SITE_TITLE = 'Nas算法平台'
 TITLE_CONFIG_KEYS = ('site_title', 'web_title')
 
@@ -26,7 +28,7 @@ def ensure_nas_menus(Menu):
 def apply_ui_customization(Menu, SystemConfig):
     """
     应用NAS平台UI定制, 幂等可重复执行:
-    1. 侧边栏仅保留NAS平台菜单, 其余菜单(含子菜单)隐藏
+    1. 侧边栏保留 NAS平台 + 日志管理/操作日志, 其余菜单隐藏
     2. 站点标题(侧边栏logo/登录页)改为Nas算法平台
     传入模型类以兼容数据迁移的历史模型与管理命令的当前模型
     """
@@ -40,13 +42,24 @@ def apply_ui_customization(Menu, SystemConfig):
         return menu_id
 
     nas_top_ids = {m.id for m in menus if m.parent_id is None and m.web_path == NAS_TOP_PATH}
+    log_top_ids = {m.id for m in menus if m.parent_id is None and m.web_path == LOG_TOP_PATH}
+
+    visible_count = 0
     for m in menus:
-        m.visible = top_id(m.id) in nas_top_ids
+        tid = top_id(m.id)
+        if tid in nas_top_ids:
+            keep = True
+        elif tid in log_top_ids:
+            keep = m.web_path in (LOG_TOP_PATH, OPERATION_LOG_PATH)
+        else:
+            keep = False
+        m.visible = keep
         m.save(update_fields=['visible'])
+        visible_count += int(keep)
 
     # value是JSONField, ORM写入时自动JSON编码, 这里传原始字符串即可
     SystemConfig.objects.filter(key__in=TITLE_CONFIG_KEYS).update(value=SITE_TITLE)
-    return {'hidden': len(menus) - len(nas_top_ids), 'title': SITE_TITLE}
+    return {'hidden': len(menus) - visible_count, 'title': SITE_TITLE}
 
 
 def init_nas_ui(Menu, SystemConfig):

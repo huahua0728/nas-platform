@@ -10,7 +10,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .genotypes import PRIMITIVES, Genotype
+from .genotypes import PRIMITIVES
 
 OPS = {
     "none": lambda C, stride, affine: Zero(stride),
@@ -225,38 +225,11 @@ class Network(nn.Module):
 
     def genotype(self):
         """从alpha中离散化出最终架构: 每条边取softmax权重最大的算子(排除none), 每个节点保留权重最大的2条输入边"""
+        from .genotypes import alphas_to_genotype
 
-        def _parse(weights):
-            gene = []
-            n = 2
-            start = 0
-            for i in range(self._steps):
-                end = start + n
-                W = weights[start:end].copy()
-                # 每个节点选两条最强的输入边
-                edges = sorted(
-                    range(i + 2),
-                    key=lambda x: -max(W[x][k] for k in range(len(W[x])) if k != PRIMITIVES.index("none")),
-                )[:2]
-                for j in edges:
-                    k_best = None
-                    for k in range(len(W[j])):
-                        if k != PRIMITIVES.index("none"):
-                            if k_best is None or W[j][k] > W[j][k_best]:
-                                k_best = k
-                    gene.append((PRIMITIVES[k_best], j))
-                start = end
-                n += 1
-            return gene
-
-        gene_normal = _parse(F.softmax(self.alphas_normal, dim=-1).data.cpu().numpy())
-        gene_reduce = _parse(F.softmax(self.alphas_reduce, dim=-1).data.cpu().numpy())
-
-        concat = range(2 + self._steps - self._multiplier, self._steps + 2)
-        genotype = Genotype(
-            normal=gene_normal,
-            normal_concat=concat,
-            reduce=gene_reduce,
-            reduce_concat=concat,
+        return alphas_to_genotype(
+            F.softmax(self.alphas_normal, dim=-1).data.cpu().numpy(),
+            F.softmax(self.alphas_reduce, dim=-1).data.cpu().numpy(),
+            steps=self._steps,
+            multiplier=self._multiplier,
         )
-        return genotype

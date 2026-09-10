@@ -152,3 +152,25 @@ class NetworkCNN(nn.Module):
         out = self.global_pooling(s1)
         logits = self.classifier(out.view(out.size(0), -1))
         return logits, logits_aux
+
+
+def measure_derived_network(genotype, *, init_channels, layers, num_classes, in_channels, in_size):
+    """
+    按 genotype 构建派生网络, 统计架构参数量与一次前向计算量(不含辅助头, 推理口径)
+    :return: dict(params_m, flops_m), 单位分别为百万参数 / MFLOPs
+    """
+    from .genotypes import Genotype, dict_to_genotype
+    from .utils import count_flops_m, count_parameters_m
+
+    if not isinstance(genotype, Genotype):
+        genotype = dict_to_genotype(genotype)
+    in_size = int(in_size or 32)
+    model = NetworkCNN(
+        init_channels, num_classes, layers, False, genotype,
+        in_channels=in_channels, drop_path_prob=0.0, in_size=in_size,
+    )
+    model.eval()
+    return {
+        "params_m": round(count_parameters_m(model), 2),
+        "flops_m": round(count_flops_m(model, (in_channels, in_size, in_size)), 2),
+    }

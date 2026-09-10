@@ -6,6 +6,7 @@
 			<el-select v-model="row.type" style="width: 110px" @change="emitSchema">
 				<el-option label="数字" value="number" />
 				<el-option label="开关" value="boolean" />
+				<el-option label="下拉" value="select" />
 				<el-option label="文本" value="text" />
 			</el-select>
 			<el-input-number
@@ -41,6 +42,11 @@ const init = () => {
 		label: def?.label || '',
 		type: def?.type || 'number',
 		def: def?.default,
+		min: def?.min,
+		max: def?.max,
+		step: def?.step,
+		options: def?.options,
+		placeholder: def?.placeholder,
 	}));
 };
 init();
@@ -50,7 +56,13 @@ const currentSchema = () => {
 	const schema: any = {};
 	rows.value.forEach((r) => {
 		if (!r.key) return;
-		schema[r.key] = { label: r.label || r.key, type: r.type, default: r.def };
+		const item: any = { label: r.label || r.key, type: r.type, default: r.def };
+		if (r.min !== undefined && r.min !== null && r.min !== '') item.min = r.min;
+		if (r.max !== undefined && r.max !== null && r.max !== '') item.max = r.max;
+		if (r.step !== undefined && r.step !== null && r.step !== '') item.step = r.step;
+		if (r.placeholder) item.placeholder = r.placeholder;
+		if (r.type === 'select' && r.options) item.options = r.options;
+		schema[r.key] = item;
 	});
 	return schema;
 };

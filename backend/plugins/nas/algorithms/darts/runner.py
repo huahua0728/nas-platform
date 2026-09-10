@@ -11,7 +11,7 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from nas.models import NasMetric, NasResult, NasTask
-from nas.services import close_task_logger, setup_task_logger
+from nas.services import close_task_logger, mark_task_running, setup_task_logger
 
 from .genotypes import genotype_to_dict
 from .retrain import run_retrain as _run_retrain
@@ -61,6 +61,23 @@ class TaskCallbacks:
             metrics.get("val_loss"), metrics.get("val_acc"), extra.get("lr"), extra.get("epoch_time_s"),
         )
 
+    def on_epoch_start(self, epoch):
+        """一轮开始即回写轮次, 避免整轮结束前界面一直停在 0/N"""
+        close_old_connections()
+        NasTask.objects.filter(id=self.task_id, status="running").update(
+            current_epoch=epoch, last_heartbeat_time=timezone.now()
+        )
+        self.log("开始 epoch %s/%s", epoch, self.total_epochs)
+
+    def heartbeat(self, msg=None):
+        """建网/读数据等长步骤中维持心跳, 并可选写一条任务日志"""
+        close_old_connections()
+        NasTask.objects.filter(id=self.task_id, status="running").update(
+            last_heartbeat_time=timezone.now()
+        )
+        if msg:
+            self.log(msg)
+
     def is_cancelled(self):
         close_old_connections()
         # 更新心跳并检查状态: 状态被改为cancelled(或任务被删除)即视为取消
@@ -79,16 +96,17 @@ def run(task_id):
     except NasTask.DoesNotExist:
         return
 
+    if task.status not in ("pending", "running"):
+        return
+
     # 建立任务独立日志文件并回写路径, 供前端实时查看训练过程
     task_logger, log_path = setup_task_logger(task_id)
     NasTask.objects.filter(id=task_id).update(log_path=log_path)
 
     try:
-        NasTask.objects.filter(id=task_id).update(
-            status="running", current_phase="search",
-            started_time=timezone.now(), last_heartbeat_time=timezone.now(),
-            progress=0, error_msg=None,
-        )
+        if not mark_task_running(task_id, "search"):
+            task_logger.info("========== 任务已取消, 跳过架构搜索 ==========")
+            return
         total_epochs = task.total_epochs or int(task.params.get("epochs", 1))
         task_logger.info(
             "========== 架构搜索开始 | 算法:%s | 数据集:%s | 总轮次:%s ==========",
@@ -115,6 +133,7 @@ def run(task_id):
                 "best_acc": result["best_acc"],
                 "best_epoch": result["best_epoch"],
                 "params_m": result["params_m"],
+                "flops_m": result.get("flops_m"),
                 "arch_image": arch_image,
             },
         )
@@ -122,8 +141,8 @@ def run(task_id):
             status="success", progress=100, finished_time=timezone.now()
         )
         task_logger.info(
-            "========== 搜索完成 | 最优准确率:%s%% | 最优轮次:%s | 参数量:%sM ==========",
-            result["best_acc"], result["best_epoch"], result["params_m"],
+            "========== 搜索完成 | 最优准确率:%s%% | 最优轮次:%s | 参数量:%sM | 计算量:%s MFLOPs ==========",
+            result["best_acc"], result["best_epoch"], result["params_m"], result.get("flops_m"),
         )
         task_logger.info("最终架构 genotype: %s", genotype)
         logger.info("NAS task %s success, best_acc=%s", task_id, result["best_acc"])
@@ -160,15 +179,16 @@ def run_retrain(task_id):
         )
         return
 
+    if task.status not in ("pending", "running"):
+        return
+
     task_logger, log_path = setup_task_logger(task_id)
     NasTask.objects.filter(id=task_id).update(log_path=log_path)
 
     try:
-        NasTask.objects.filter(id=task_id).update(
-            status="running", current_phase="retrain",
-            started_time=timezone.now(), last_heartbeat_time=timezone.now(),
-            progress=0, error_msg=None,
-        )
+        if not mark_task_running(task_id, "retrain"):
+            task_logger.info("========== 任务已取消, 跳过重训评估 ==========")
+            return
         params = task.retrain_params or {}
         total_epochs = int(params.get("epochs", 1))
         task_logger.info(
@@ -183,13 +203,15 @@ def run_retrain(task_id):
             eval_best_acc=ret["best_acc"],
             eval_best_epoch=ret["best_epoch"],
             model_path=ret.get("model_rel_path"),
+            params_m=ret["params_m"],
+            flops_m=ret.get("flops_m"),
         )
         NasTask.objects.filter(id=task_id).update(
             status="success", progress=100, finished_time=timezone.now()
         )
         task_logger.info(
-            "========== 重训完成 | 测试集最优准确率:%s%% | 最优轮次:%s | 参数量:%sM ==========",
-            ret["best_acc"], ret["best_epoch"], ret["params_m"],
+            "========== 重训完成 | 测试集最优准确率:%s%% | 最优轮次:%s | 参数量:%sM | 计算量:%s MFLOPs ==========",
+            ret["best_acc"], ret["best_epoch"], ret["params_m"], ret.get("flops_m"),
         )
         logger.info("NAS task %s retrain success, eval_best_acc=%s", task_id, ret["best_acc"])
     except TaskCancelled:
