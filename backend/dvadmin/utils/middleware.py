@@ -72,6 +72,15 @@ class ApiLoggingMiddleware(MiddlewareMixin):
         if not operation_log.request_modular and settings.API_MODEL_MAP.get(request.request_path, None):
             operation_log.request_modular = settings.API_MODEL_MAP[request.request_path]
             operation_log.save()
+        nas_audit = getattr(request, "nas_audit", None)
+        if nas_audit:
+            for key, value in nas_audit.items():
+                setattr(operation_log, key, value)
+            if nas_audit.get("error_msg") and not operation_log.status:
+                operation_log.error_msg = nas_audit["error_msg"]
+            elif operation_log.status:
+                operation_log.error_msg = None
+            operation_log.save()
 
     def process_view(self, request, view_func, view_args, view_kwargs):
         if hasattr(view_func, 'cls') and hasattr(view_func.cls, 'queryset'):

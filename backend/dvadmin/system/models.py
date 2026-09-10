@@ -413,6 +413,17 @@ class OperationLog(CoreModel):
     request_os = models.CharField(max_length=64, verbose_name="操作系统", null=True, blank=True, help_text="操作系统")
     json_result = models.TextField(verbose_name="返回信息", null=True, blank=True, help_text="返回信息")
     status = models.BooleanField(default=False, verbose_name="响应状态", help_text="响应状态")
+    action_type = models.CharField(
+        max_length=32, verbose_name="操作类型", null=True, blank=True, help_text="业务操作类型, 如 task_submit"
+    )
+    summary = models.CharField(
+        max_length=255, verbose_name="操作摘要", null=True, blank=True, help_text="一句话描述本次操作"
+    )
+    error_msg = models.TextField(verbose_name="错误信息", null=True, blank=True, help_text="失败时的错误详情")
+    task_id = models.BigIntegerField(verbose_name="关联任务ID", null=True, blank=True, help_text="NAS任务ID")
+    biz_context = models.JSONField(
+        default=dict, blank=True, verbose_name="业务上下文", help_text="算法/数据集/参数快照等"
+    )
 
     class Meta:
         db_table = table_prefix + "system_operation_log"

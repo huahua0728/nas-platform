@@ -1,5 +1,49 @@
 import * as api from './api';
-import { UserPageQuery, AddReq, DelReq, EditReq, CrudExpose, CrudOptions, CreateCrudOptionsProps, CreateCrudOptionsRet } from '@fast-crud/fast-crud';
+import { dict, UserPageQuery, AddReq, DelReq, EditReq, CrudExpose, CreateCrudOptionsProps, CreateCrudOptionsRet } from '@fast-crud/fast-crud';
+
+const ACTION_LABELS: Record<string, string> = {
+	task_create: '创建任务',
+	task_submit: '提交搜索',
+	task_retrain: '提交重训',
+	task_cancel: '取消任务',
+	task_export: '导出结果',
+	task_failed: '训练失败',
+	task_recover: '恢复僵尸任务',
+	render_arch: '生成架构图',
+	login: '用户登录',
+	token: '获取令牌',
+	algorithm_manage: '算法管理',
+	dataset_manage: '数据集管理',
+	other: '系统操作',
+};
+
+function formatParams(row: any) {
+	if (row.params_summary) return row.params_summary;
+	const ctx = row.biz_context;
+	if (!ctx || typeof ctx !== 'object') return '';
+	const p = ctx.params || {};
+	const parts = [
+		ctx.algorithm && `算法:${ctx.algorithm}`,
+		ctx.dataset && `数据集:${ctx.dataset}`,
+		ctx.phase === 'retrain' ? '阶段:重训' : ctx.phase === 'search' ? '阶段:搜索' : '',
+		p.epochs != null && `epochs=${p.epochs}`,
+		p.batch_size != null && `bs=${p.batch_size}`,
+		p.learning_rate != null && `lr=${p.learning_rate}`,
+		p.init_channels != null && `channels=${p.init_channels}`,
+		p.layers != null && `layers=${p.layers}`,
+	];
+	return parts.filter(Boolean).join(' | ');
+}
+
+function formatSummary(row: any) {
+	return row.summary_text || row.summary || row.request_msg || row.request_path || '-';
+}
+
+function formatActionType(row: any) {
+	const code = row.action_type;
+	if (code) return ACTION_LABELS[code] || code;
+	return row.action_type_label || '-';
+}
 
 export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProps): CreateCrudOptionsRet {
 	const pageRequest = async (query: UserPageQuery) => {
@@ -23,6 +67,9 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				editRequest,
 				delRequest,
 			},
+			pagination: {
+				show: true,
+			},
 			actionbar: {
 				buttons: {
 					add: {
@@ -31,7 +78,7 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				},
 			},
 			rowHandle: {
-				fixed:'right',
+				fixed: 'right',
 				width: 100,
 				buttons: {
 					view: {
@@ -50,12 +97,10 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 					title: '序号',
 					form: { show: false },
 					column: {
-						//type: 'index',
 						align: 'center',
 						width: '70px',
-						columnSetDisabled: true, //禁止在列设置中选择
+						columnSetDisabled: true,
 						formatter: (context) => {
-							//计算序号,你可以自定义计算规则，此处为翻页累加
 							let index = context.index ?? 1;
 							let pagination = crudExpose!.crudBinding.value.pagination;
 							return ((pagination!.currentPage ?? 1) - 1) * pagination!.pageSize + index + 1;
@@ -64,189 +109,202 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				},
 				search: {
 					title: '关键词',
-					column: {
-						show: false,
-					},
+					column: { show: false },
 					search: {
 						show: true,
 						component: {
-							props: {
-								clearable: true,
-							},
-							placeholder: '请输入关键词',
+							props: { clearable: true },
+							placeholder: '摘要/路径/用户名',
+						},
+					},
+					form: { show: false },
+				},
+				id: {
+					title: '日志ID',
+					type: 'text',
+					column: { width: 90, align: 'center' },
+					form: { disabled: true },
+					search: { disabled: true },
+				},
+				creator_name: {
+					title: '用户',
+					type: 'text',
+					column: { minWidth: 100 },
+					form: { disabled: true },
+				},
+				action_type: {
+					title: '操作类型',
+					type: 'text',
+					column: {
+						minWidth: 110,
+						formatter: ({ row }: any) => formatActionType(row),
+					},
+					search: {
+						show: true,
+						component: { props: { clearable: true }, placeholder: '如 task_submit' },
+					},
+					form: { disabled: true },
+				},
+				summary: {
+					title: '操作摘要',
+					type: 'text',
+					column: {
+						minWidth: 200,
+						showOverflowTooltip: true,
+						formatter: ({ row }: any) => formatSummary(row),
+					},
+					form: {
+						disabled: true,
+						component: {
+							props: { type: 'textarea' },
+							autosize: { minRows: 2, maxRows: 6 },
+						},
+					},
+				},
+				task_id: {
+					title: '任务ID',
+					type: 'text',
+					column: { width: 90, align: 'center' },
+					search: {
+						show: true,
+						component: { props: { clearable: true } },
+					},
+					form: { disabled: true },
+				},
+				params_summary: {
+					title: '算法/参数',
+					type: 'text',
+					column: {
+						minWidth: 260,
+						showOverflowTooltip: true,
+						formatter: ({ row }: any) => formatParams(row),
+					},
+					form: { show: false },
+				},
+				status: {
+					title: '状态',
+					type: 'dict-select',
+					dict: dict({
+						data: [
+							{ value: true, label: '成功', color: 'success' },
+							{ value: false, label: '失败', color: 'danger' },
+						],
+					}),
+					column: { width: 80, align: 'center' },
+					form: { disabled: true },
+					search: { disabled: true },
+				},
+				error_msg: {
+					title: '错误信息',
+					type: 'text',
+					column: {
+						minWidth: 180,
+						showOverflowTooltip: true,
+						formatter: ({ row }: any) => {
+							if (row.error_msg) return row.error_msg;
+							if (row.status === false && row.json_result) {
+								try {
+									const jr = typeof row.json_result === 'string' ? JSON.parse(row.json_result) : row.json_result;
+									return jr?.msg || '';
+								} catch {
+									return row.json_result;
+								}
+							}
+							return '';
 						},
 					},
 					form: {
-						show: false,
+						disabled: true,
 						component: {
-							props: {
-								clearable: true,
-							},
+							props: { type: 'textarea' },
+							autosize: { minRows: 2, maxRows: 8 },
+						},
+					},
+				},
+				create_datetime: {
+					title: '操作时间',
+					type: 'text',
+					column: { minWidth: 160 },
+					form: { disabled: true },
+					search: { disabled: true },
+				},
+				biz_context: {
+					title: '业务上下文',
+					type: 'text',
+					column: { show: false },
+					form: {
+						disabled: true,
+						component: {
+							props: { type: 'textarea' },
+							autosize: { minRows: 3, maxRows: 10 },
 						},
 					},
 				},
 				request_modular: {
 					title: '请求模块',
-					search: {
-						disabled: false,
-					},
-					type: 'input',
-					column:{
-						minWidth: 100,
-					},
-					form: {
-						disabled: true,
-						component: {
-							placeholder: '请输入请求模块',
-						},
-					},
+					type: 'text',
+					column: { show: false },
+					form: { disabled: true },
 				},
 				request_path: {
 					title: '请求地址',
-					search: {
-						disabled: false,
-					},
-					type: 'input',
-					column:{
-						minWidth: 200,
-					},
-					form: {
-						disabled: true,
-						component: {
-							placeholder: '请输入请求地址',
-						},
-					},
-				},
-				request_body: {
-					column: {
-						showOverflowTooltip: true,
-						width: 200, //列宽
-						minWidth: 100, //最小列宽
-					},
-					title: '请求参数',
-					search: {
-						disabled: true,
-					},
-					disabled: true,
-					type: 'textarea',
-					form: {
-						component: {
-							props: {
-								type: 'textarea',
-							},
-							autosize: {
-								minRows: 2,
-								maxRows: 8,
-							},
-							placeholder: '请输入关键词',
-						},
-					},
+					type: 'text',
+					column: { show: false },
+					form: { disabled: true },
 				},
 				request_method: {
 					title: '请求方法',
-					type: 'input',
-					search: {
-						disabled: false,
-					},
-					column:{
-						minWidth: 100,
-					},
+					type: 'text',
+					column: { show: false },
+					form: { disabled: true },
+				},
+				request_body: {
+					title: '请求参数',
+					type: 'text',
+					column: { show: false },
 					form: {
 						disabled: true,
 						component: {
-							placeholder: '请输入请求方法',
-						},
-					},
-					component: { props: { color: 'auto' } }, // 自动染色
-				},
-				request_msg: {
-					title: '操作说明',
-					disabled: true,
-					form: {
-						component: {
-							span: 12,
+							props: { type: 'textarea' },
+							autosize: { minRows: 2, maxRows: 8 },
 						},
 					},
 				},
 				request_ip: {
 					title: 'IP地址',
-					search: {
-						disabled: false,
-					},
-					type: 'input',
-					column:{
-						minWidth: 100,
-					},
-					form: {
-						disabled: true,
-						component: {
-							placeholder: '请输入IP地址',
-						},
-					},
-					component: { props: { color: 'auto' } }, // 自动染色
+					type: 'text',
+					column: { show: false },
+					form: { disabled: true },
 				},
 				request_browser: {
-					title: '请求浏览器',
-					type: 'input',
-					column:{
-						minWidth: 120,
-					},
-					form: {
-						disabled: true,
-					},
-					component: { props: { color: 'auto' } }, // 自动染色
-				},
-				response_code: {
-					title: '响应码',
-					search: {
-						disabled: true,
-					},
-					type: 'input',
-					column:{
-						minWidth: 100,
-					},
-					form: {
-						disabled: true,
-					},
-					component: { props: { color: 'auto' } }, // 自动染色
+					title: '浏览器',
+					type: 'text',
+					column: { show: false },
+					form: { disabled: true },
 				},
 				request_os: {
 					title: '操作系统',
-					disabled: true,
-					search: {
-						disabled: true,
-					},
-					type: 'input',
-					column:{
-						minWidth: 120,
-					},
-					form: {
-						disabled: true,
-					},
-					component: { props: { color: 'auto' } }, // 自动染色
+					type: 'text',
+					column: { show: false },
+					form: { disabled: true },
+				},
+				response_code: {
+					title: '响应码',
+					type: 'text',
+					column: { show: false },
+					form: { disabled: true },
 				},
 				json_result: {
 					title: '返回信息',
-					search: {
-						disabled: true,
-					},
-					type: 'input',
-					column:{
-						minWidth: 150,
-					},
-					form: {
-						disabled: true,
-					},
-					component: { props: { color: 'auto' } }, // 自动染色
+					type: 'text',
+					column: { show: false },
+					form: { disabled: true },
 				},
-				creator_name: {
-					title: '操作人',
-					column:{
-						minWidth: 100,
-					},
-					form: {
-						disabled: true,
-					},
+				request_msg: {
+					title: '操作说明',
+					type: 'text',
+					column: { show: false },
+					form: { disabled: true },
 				},
 			},
 		},

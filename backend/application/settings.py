@@ -375,6 +375,10 @@ API_MODEL_MAP = {
     "/token/": "登录模块",
     "/api/login/": "登录模块",
     "/api/plugins_market/plugins/": "插件市场",
+    "/api/nas/task/": "NAS平台",
+    "/api/nas/algorithm/": "NAS平台",
+    "/api/nas/dataset/": "NAS平台",
+    "/api/nas/result/": "NAS平台",
 }
 
 DJANGO_CELERY_BEAT_TZ_AWARE = False

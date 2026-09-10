@@ -10,6 +10,7 @@ import traceback
 from django.db import close_old_connections
 from django.utils import timezone
 
+from nas.audit import snapshot_task_context, write_nas_operation_log
 from nas.models import NasMetric, NasResult, NasTask
 from nas.services import close_task_logger, mark_task_running, setup_task_logger
 
@@ -19,6 +20,17 @@ from .train import TaskCancelled, run_search
 from .visualize import render_task_arch_image
 
 logger = logging.getLogger(__name__)
+
+
+def _log_task_failed(task, phase, error_msg):
+    write_nas_operation_log(
+        action_type="task_failed",
+        summary=f"任务「{task.task_name}」{'重训' if phase == 'retrain' else '搜索'}失败",
+        success=False,
+        error_msg=error_msg,
+        biz_context=snapshot_task_context(task, phase),
+        creator=task.creator,
+    )
 
 
 class TaskCallbacks:
@@ -154,11 +166,11 @@ def run(task_id):
         logger.exception("NAS task %s failed", task_id)
         task_logger.error("任务执行失败: %s", e)
         task_logger.error(traceback.format_exc())
+        error_msg = f"{e}\n{traceback.format_exc()}"[:2000]
         NasTask.objects.filter(id=task_id).update(
-            status="failed",
-            error_msg=f"{e}\n{traceback.format_exc()}"[:2000],
-            finished_time=timezone.now(),
+            status="failed", error_msg=error_msg, finished_time=timezone.now(),
         )
+        _log_task_failed(task, "search", error_msg)
     finally:
         close_task_logger(task_id)
         close_old_connections()
@@ -174,9 +186,11 @@ def run_retrain(task_id):
 
     result = NasResult.objects.filter(task_id=task_id).first()
     if not result or not result.genotype:
+        error_msg = "无搜索出的架构(genotype), 请先完成架构搜索"
         NasTask.objects.filter(id=task_id).update(
-            status="failed", error_msg="无搜索出的架构(genotype), 请先完成架构搜索", finished_time=timezone.now(),
+            status="failed", error_msg=error_msg, finished_time=timezone.now(),
         )
+        _log_task_failed(task, "retrain", error_msg)
         return
 
     if task.status not in ("pending", "running"):
@@ -222,11 +236,11 @@ def run_retrain(task_id):
         logger.exception("NAS task %s retrain failed", task_id)
         task_logger.error("重训执行失败: %s", e)
         task_logger.error(traceback.format_exc())
+        error_msg = f"{e}\n{traceback.format_exc()}"[:2000]
         NasTask.objects.filter(id=task_id).update(
-            status="failed",
-            error_msg=f"{e}\n{traceback.format_exc()}"[:2000],
-            finished_time=timezone.now(),
+            status="failed", error_msg=error_msg, finished_time=timezone.now(),
         )
+        _log_task_failed(task, "retrain", error_msg)
     finally:
         close_task_logger(task_id)
         close_old_connections()

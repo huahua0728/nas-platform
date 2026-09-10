@@ -64,5 +64,10 @@ def apply_ui_customization(Menu, SystemConfig):
 
 def init_nas_ui(Menu, SystemConfig):
     """新环境一键初始化: 创建NAS菜单 + 应用UI定制"""
+    from dvadmin.system.models import ApiWhiteList, MenuButton, Role, RoleMenuButtonPermission
+    from nas.permissions import ensure_operation_log_api_whitelist, ensure_operation_log_permissions
+
     ensure_nas_menus(Menu)
+    ensure_operation_log_api_whitelist(ApiWhiteList)
+    ensure_operation_log_permissions(Role, MenuButton, RoleMenuButtonPermission, data_range=3)
     return apply_ui_customization(Menu, SystemConfig)
