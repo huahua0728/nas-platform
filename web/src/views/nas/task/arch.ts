@@ -1,4 +1,11 @@
-/** DARTS 离散化: 每个中间节点留 2 条最强入边, 每条边取除 none 外概率最大的算子 */
+/** DARTS 架构演化: alpha 离散化与指标检测 */
+
+/** 搜索期指标是否含 DARTS alpha 快照(有数据才展示架构演化面板) */
+export function hasDartsAlphaMetrics(metrics: any[]): any[] {
+	return (metrics || []).filter((m: any) => (m.phase || 'search') === 'search' && m.extra?.alphas?.normal);
+}
+
+/** 每个中间节点留 2 条最强入边, 每条边取除 none 外概率最大的算子 */
 
 export type GeneEdge = { op: string; from: number };
 export type DiscreteGenotype = {

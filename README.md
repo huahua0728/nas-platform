@@ -1,52 +1,28 @@
-# Django-Vue3-Admin
+# 🧬 NAS Neural Architecture Search Platform
 
-[![img](https://img.shields.io/badge/license-MIT-blue.svg)](https://gitee.com/huge-dream/django-vue3-admin/blob/master/LICENSE)  [![img](https://img.shields.io/badge/python-%3E=3.7.x-green.svg)](https://python.org/)  [![PyPI - Django Version badge](https://img.shields.io/badge/django%20versions-3.2-blue)](https://docs.djangoproject.com/zh-hans/3.2/) [![img](https://img.shields.io/badge/node-%3E%3D%2020.0.0-brightgreen)](https://nodejs.org/zh-cn/) [![img](https://gitee.com/huge-dream/django-vue3-admin/badge/star.svg?theme=dark)](https://gitee.com/huge-dream/django-vue3-admin)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![python](https://img.shields.io/badge/python-%3E%3D3.11-green.svg)](https://python.org/) [![node](https://img.shields.io/badge/node-%3E%3D20.0-brightgreen)](web/.nvmrc)
 
-[preview](https://demo.dvadmin.com) | [Official website document](https://www.django-vue-admin.com) | [qq group](https://qm.qq.com/cgi-bin/qm/qr?k=fOdnHhC8DJlRHGYSnyhoB8P5rgogA6Vs&jump_from=webapi) | [community](https://bbs.django-vue-admin.com) | [plugins market](https://bbs.django-vue-admin.com/plugMarket.html) | [Github](https://github.com/liqianglog/django-vue-admin)
+**Visual NAS workbench**: submit DARTS jobs from the browser, watch live curves and architecture evolution, retrain and compare on the test set.
 
-💡 **「About」**
+> Admin shell: [django-vue3-admin](https://gitee.com/huge-dream/django-vue3-admin). NAS plugin boundary: [`backend/plugins/nas/`](backend/plugins/nas/README.md).
 
-It is a completely open-source rapid development platform, provided free for personal use and authorized for group use.
-Django-Vue3-Admin is a comprehensive basic development platform based on the RBAC (Role-Based Access Control) model for permission control, with column-level granularity. It follows a frontend-backend separation architecture, with Django and Django Rest Framework used for the backend, and Vue3, Composition API, TypeScript, Vite, and Element Plus used for the frontend.
+[Quick Start (EN)](docs/en/quickstart.md) · [Add Algorithm](docs/add-algorithm.md) · [Contributing](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md) · [Good First Issues](docs/GOOD_FIRST_ISSUES.md)
 
+---
 
-## framework introduction
+## 📸 Demo flow (screenshot placeholders)
 
-💡 [django-vue3-admin](https://gitee.com/huge-dream/django-vue3-admin.git) Is a set of all open source rapid development platform, no reservation for individuals and enterprises free use.
+| Create task | Live curves | Arch evolution | Retrain compare |
+|:---:|:---:|:---:|:---:|
+| ![create](docs/screenshots/01-create-task.gif) | ![curves](docs/screenshots/02-live-curves.gif) | ![evolution](docs/screenshots/03-arch-evolution.gif) | ![compare](docs/screenshots/04-retrain-compare.gif) |
 
-* 🧑‍🤝‍🧑Front-end adoption Vue3+TS+pinia+fastcrud。
-* 👭The backend uses the Python language Django framework as well as the powerful[Django REST Framework](https://pypi.org/project/djangorestframework)。
-* 👫Permission authentication use[Django REST Framework SimpleJWT](https://pypi.org/project/djangorestframework-simplejwt)，Supports the multi-terminal authentication system.
-* 👬Support loading dynamic permission menu, multi - way easy permission control.
-* 👬Enhanced Column Permission Control, with granularity down to each column.
-* 💏Special thanks: [vue-next-admin](https://lyt-top.gitee.io/vue-next-admin-doc-preview/).
-* 💡Special thanks:[jetbrains](https://www.jetbrains.com/) To provide a free IntelliJ IDEA license for this open source project.
+See [docs/screenshots/README.md](docs/screenshots/README.md) to contribute GIFs.
 
-## Online experience
+---
 
-👩‍👧‍👦👩‍👧‍👦 demo address:[https://demo.dvadmin.com](https://demo.dvadmin.com)
+## 🧬 NAS Platform
 
-* demo account：superadmin
-
-* demo password：admin123456
-
-👩‍👦‍👦docs:[https://django-vue-admin.com](https://django-vue-admin.com)
-
-## communication
-
-* Communication community:[click here](https://bbs.django-vue-admin.com)👩‍👦‍👦
-
-* plugins market:[click here](https://bbs.django-vue-admin.com/plugMarket.html)👩‍👦‍👦
-
-## source code url:
-
-gitee(Main push)：[https://gitee.com/huge-dream/django-vue3-admin](https://gitee.com/huge-dream/django-vue3-admin)👩‍👦‍👦
-
-github：[https://github.com/huge-dream/django-vue3-admin](https://github.com/huge-dream/django-vue3-admin)👩‍👦‍👦
-
-## 🧬 NAS (Neural Architecture Search) Platform
-
-On top of django-vue3-admin, this repository ships an **out-of-the-box NAS experimentation platform**. Researchers can pick a search algorithm and a dataset, configure hyperparameters, submit search tasks, and view training curves plus the discovered network architecture — all from a web UI, with no training scripts to write.
+This repo extends django-vue3-admin with an **out-of-the-box NAS experimentation platform** — no training scripts required.
 
 ### ✨ Key Features
 
@@ -64,26 +40,27 @@ On top of django-vue3-admin, this repository ships an **out-of-the-box NAS exper
 
 - **DARTS** (Differentiable Architecture Search): the only runnable algorithm today. Differentiable search for image classification (first- / second-order), exports the cell and architecture diagram; after search you can retrain the discrete net from scratch on the official test set.
 
-### 🏃 NAS Quick Start
+### 🏃 Quick Start
 
 ```bash
-# 1. Start the backend (see the "backend" section below)
-cd backend
-pip3 install -r requirements.txt   # includes torch / torchvision
-python3 manage.py migrate
-python3 manage.py init
+cp .env.example .env
+cd backend && cp conf/env.example.py conf/env.py
+make install && make migrate && make init && make demo
 
-# 2. Start a Celery worker (for async training)
-celery -A application worker -l info --pool=solo --concurrency=1
-
-# 3. Start the frontend (see the "frontend" section below)
-cd ../web && yarn install && yarn dev
+make dev-backend    # terminal 1
+make dev-worker     # terminal 2 (solo pool if Redis is up)
+make dev-web        # terminal 3
 ```
 
-After login, open **NAS Platform**. MNIST / CIFAR-10 and DARTS should already be seeded. Create a task with the default **Quick verify (CPU)** preset to see curves in a few minutes; use **Mid-range (CPU)** when you want architecture weights to start diverging; switch to **Standard** only for paper-scale settings. If Redis is running you must also start a Celery Worker, otherwise tasks stay queued. Use **Logs → Operation Logs** to review submit/cancel actions. On the compare page, use retrain test-set accuracy as the main metric.
+Login **superadmin / admin123456** → **NAS Platform**. `make demo` seeds a completed task with synthetic curves.
 
-> 💡 On CPU: Quick verify + MNIST to smoke-test the pipeline; Mid-range (15 epochs / 32 batches per epoch) to see architecture evolution. The Standard preset (50 epochs / 16 channels, etc.) is very slow without a GPU.
+Full English guide: [docs/en/quickstart.md](docs/en/quickstart.md)
 
+---
+
+## Admin shell (django-vue3-admin)
+
+RBAC, menus, users, and operation logs come from dvadmin. NAS code lives under `backend/plugins/nas/` and `web/src/views/nas/`. See [docs/LICENSE-NOTES.md](docs/LICENSE-NOTES.md).
 
 ## core function
 

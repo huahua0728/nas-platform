@@ -9,11 +9,72 @@ import os
 import tempfile
 from types import SimpleNamespace
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
 from nas.validation import validate_params, validate_compatibility
 from nas.algorithms.darts.genotypes import DARTS_V1, dict_to_genotype, genotype_to_dict
 from nas.algorithms.darts.visualize import render_genotype_image
+
+
+class HumanizeErrorTest(SimpleTestCase):
+    def test_cuda_oom(self):
+        from nas.errors import humanize_error_msg
+
+        msg = humanize_error_msg("RuntimeError: CUDA out of memory. Tried to allocate 2.00 GiB")
+        self.assertIn("显存不足", msg)
+
+    def test_empty_passthrough(self):
+        from nas.errors import humanize_error_msg
+
+        self.assertEqual(humanize_error_msg(""), "")
+
+
+class EnvSnapshotTest(SimpleTestCase):
+    def test_capture_has_python(self):
+        from nas.reproducibility import capture_env_snapshot
+
+        snap = capture_env_snapshot(phase="search")
+        self.assertIn("python", snap)
+        self.assertEqual(snap["phase"], "search")
+
+
+class PlatformHealthTest(SimpleTestCase):
+    def test_health_keys(self):
+        from nas.services import get_platform_health
+
+        data = get_platform_health()
+        for key in ("redis", "pytorch", "disk_free_gb", "celery_worker_cmd"):
+            self.assertIn(key, data)
+
+
+class ExportReproTest(SimpleTestCase):
+    def test_reproduce_script_contains_task_id(self):
+        from nas.reproducibility import build_reproduce_script
+
+        script = build_reproduce_script(42, "darts")
+        self.assertIn("42", script)
+        self.assertIn("darts", script)
+        self.assertIn("epochs", script)
+
+    def test_reproduce_script_rsps_steps(self):
+        from nas.reproducibility import build_reproduce_script
+
+        script = build_reproduce_script(
+            7,
+            "rsps",
+            search_steps="warmup_plus_samples",
+            search_steps_fields=["warmup_epochs", "num_samples"],
+            search_params={"warmup_epochs": 2, "num_samples": 8},
+        )
+        self.assertIn("warmup_epochs", script)
+        self.assertIn("num_samples", script)
+        self.assertIn("总步数 = 10", script)
+
+    def test_reproduce_script_unknown_algorithm_default(self):
+        from nas.reproducibility import build_reproduce_script
+
+        script = build_reproduce_script(1)
+        self.assertIn("算法: unknown", script)
 
 
 class WorkerStatusTest(SimpleTestCase):
@@ -153,29 +214,25 @@ class ArchitectStepTest(SimpleTestCase):
 
 
 class ValidateCompatibilityTest(SimpleTestCase):
-    """validate_compatibility: 算法 supported_task_types 与数据集 task_type 匹配"""
+    """validate_compatibility: 算法 supported_task_types 与数据集 task_type 对齐"""
 
-    def _algo(self, supported):
-        return SimpleNamespace(name="DARTS", supported_task_types=supported)
-
-    def _dataset(self, task_type):
-        return SimpleNamespace(name="MNIST", task_type=task_type)
-
-    def test_empty_supported_means_no_restriction(self):
-        self.assertEqual(validate_compatibility(self._algo([]), self._dataset("detection")), "")
+    def test_empty_supported_types_passes(self):
+        algo = SimpleNamespace(name="DARTS", supported_task_types=[])
+        dataset = SimpleNamespace(name="MNIST", task_type="detection")
+        self.assertEqual(validate_compatibility(algo, dataset), "")
 
     def test_matching_task_type_passes(self):
-        self.assertEqual(
-            validate_compatibility(self._algo(["classification"]), self._dataset("classification")), ""
-        )
+        algo = SimpleNamespace(name="DARTS", supported_task_types=["classification"])
+        dataset = SimpleNamespace(name="MNIST", task_type="classification")
+        self.assertEqual(validate_compatibility(algo, dataset), "")
 
-    def test_mismatching_task_type_returns_error(self):
-        err = validate_compatibility(self._algo(["classification"]), self._dataset("detection"))
-        self.assertIn("仅支持任务类型", err)
+    def test_mismatch_returns_error(self):
+        algo = SimpleNamespace(name="DARTS", supported_task_types=["classification"])
+        dataset = SimpleNamespace(name="CustomDet", task_type="detection")
+        err = validate_compatibility(algo, dataset)
+        self.assertIn("不支持", err)
+        self.assertIn("detection", err)
         self.assertIn("classification", err)
-
-    def test_none_supported_means_no_restriction(self):
-        self.assertEqual(validate_compatibility(self._algo(None), self._dataset("segmentation")), "")
 
 
 class GenotypeParseTest(SimpleTestCase):
@@ -406,3 +463,1443 @@ class ArchStatsTest(SimpleTestCase):
             in_size=28,
         )
         self.assertLess(derived["params_m"], round(count_parameters_m(supernet), 2))
+
+
+class CapabilitiesTest(SimpleTestCase):
+    def test_normalize_defaults(self):
+        from nas.algorithms.capabilities import normalize_capabilities
+
+        caps = normalize_capabilities(None)
+        self.assertIn("search", caps["phases"])
+        self.assertIn("training_curves", caps["features"])
+
+    def test_has_search_result_generic(self):
+        from nas.algorithms.capabilities import has_search_result
+
+        self.assertFalse(has_search_result(None))
+        self.assertTrue(has_search_result(SimpleNamespace(genotype={"a": 1})))
+        self.assertTrue(has_search_result(SimpleNamespace(result_payload={"x": 1})))
+        self.assertTrue(has_search_result(SimpleNamespace(result_summary="done")))
+
+    def test_algorithm_supports_phase(self):
+        from nas.algorithms.capabilities import algorithm_supports_phase
+
+        algo = SimpleNamespace(capabilities={"phases": ["search", "retrain"]})
+        self.assertTrue(algorithm_supports_phase(algo, "retrain"))
+        self.assertFalse(algorithm_supports_phase(algo, "finetune"))
+
+    def test_effective_capabilities_darts_without_db_config(self):
+        from nas.algorithms.capabilities import get_effective_capabilities
+
+        algo = SimpleNamespace(code="darts", capabilities={}, entry="nas.algorithms.darts.runner")
+        caps = get_effective_capabilities(algo)
+        self.assertIn("retrain", caps["phases"])
+        self.assertIn("arch_viz", caps["features"])
+
+    def test_effective_capabilities_inferred_from_runner(self):
+        from nas.algorithms.capabilities import get_effective_capabilities
+
+        algo = SimpleNamespace(code="custom", capabilities={}, entry="nas.algorithms.darts.runner")
+        caps = get_effective_capabilities(algo)
+        self.assertIn("retrain", caps["phases"])
+        self.assertIn("arch_viz", caps["features"])
+
+    def test_effective_capabilities_rsps_inferred(self):
+        from nas.algorithms.capabilities import get_effective_capabilities
+
+        algo = SimpleNamespace(code="rsps", capabilities={}, entry="nas.algorithms.rsps.runner")
+        caps = get_effective_capabilities(algo)
+        self.assertIn("retrain", caps["phases"])
+        self.assertIn("arch_viz", caps["features"])
+        self.assertIn("presets", caps["features"])
+
+    def test_effective_capabilities_rsps_has_presets(self):
+        from nas.algorithms.capabilities import get_effective_capabilities
+
+        algo = SimpleNamespace(code="rsps", capabilities={}, entry="nas.algorithms.rsps.runner")
+        caps = get_effective_capabilities(algo)
+        self.assertEqual(caps["presets"], ["quick", "demo", "paper"])
+
+    def test_effective_capabilities_rsps_search_steps(self):
+        from nas.algorithms.capabilities import get_effective_capabilities, resolve_search_total_steps
+
+        algo = SimpleNamespace(code="rsps", capabilities={}, entry="nas.algorithms.rsps.runner")
+        caps = get_effective_capabilities(algo)
+        self.assertEqual(caps["search_steps"], "warmup_plus_samples")
+        self.assertIn("sample_metrics", caps["features"])
+        self.assertEqual(
+            resolve_search_total_steps(algo, {"warmup_epochs": 3, "num_samples": 10}),
+            13,
+        )
+
+    def test_effective_capabilities_db_partial_merges_template(self):
+        from nas.algorithms.capabilities import get_effective_capabilities
+
+        algo = SimpleNamespace(
+            code="rsps",
+            capabilities={"phases": ["search", "retrain"], "presets": ["quick", "demo", "paper"]},
+            entry="nas.algorithms.rsps.runner",
+        )
+        caps = get_effective_capabilities(algo)
+        self.assertEqual(caps["search_steps"], "warmup_plus_samples")
+        self.assertIn("sample_metrics", caps["features"])
+
+    def test_baseline_peers_from_template(self):
+        from nas.algorithms.capabilities import get_effective_capabilities, resolve_baseline_peer_code
+
+        darts = SimpleNamespace(code="darts", capabilities={}, entry="nas.algorithms.darts.runner")
+        rsps = SimpleNamespace(code="rsps", capabilities={}, entry="nas.algorithms.rsps.runner")
+        self.assertEqual(get_effective_capabilities(darts)["baseline_peers"], ["rsps"])
+        self.assertEqual(get_effective_capabilities(rsps)["baseline_peers"], ["darts"])
+        self.assertEqual(resolve_baseline_peer_code(darts), "rsps")
+        self.assertEqual(resolve_baseline_peer_code(rsps), "darts")
+
+    def test_baseline_peer_none_without_config(self):
+        from nas.algorithms.capabilities import resolve_baseline_peer_code
+
+        algo = SimpleNamespace(code="custom", capabilities={}, entry="nas.algorithms.darts.runner")
+        self.assertIsNone(resolve_baseline_peer_code(algo))
+
+    def test_search_steps_fields_in_capabilities(self):
+        from nas.algorithms.capabilities import get_effective_capabilities
+
+        darts = SimpleNamespace(code="darts", capabilities={}, entry="nas.algorithms.darts.runner")
+        rsps = SimpleNamespace(code="rsps", capabilities={}, entry="nas.algorithms.rsps.runner")
+        self.assertEqual(get_effective_capabilities(darts)["search_steps_fields"], ["epochs"])
+        self.assertEqual(
+            get_effective_capabilities(rsps)["search_steps_fields"],
+            ["warmup_epochs", "num_samples"],
+        )
+
+    def test_resolve_search_steps_uses_default_params(self):
+        from nas.algorithms.capabilities import resolve_search_total_steps
+
+        algo = SimpleNamespace(
+            code="rsps",
+            capabilities={},
+            default_params={"warmup_epochs": 3, "num_samples": 5},
+            entry="nas.algorithms.rsps.runner",
+        )
+        self.assertEqual(resolve_search_total_steps(algo, {}), 8)
+
+
+class RegistryTest(SimpleTestCase):
+    def test_resolve_entry_first(self):
+        from nas.algorithms.registry import resolve_runner_module
+
+        algo = SimpleNamespace(code="darts", entry="nas.algorithms.darts.runner")
+        self.assertEqual(resolve_runner_module(algo), "nas.algorithms.darts.runner")
+
+    def test_resolve_fallback_dict(self):
+        from nas.algorithms.registry import resolve_runner_module
+
+        algo = SimpleNamespace(code="darts", entry="")
+        self.assertEqual(resolve_runner_module(algo), "nas.algorithms.darts.runner")
+
+    def test_load_runner_module(self):
+        from nas.algorithms.registry import load_runner_module
+
+        algo = SimpleNamespace(code="darts", entry="nas.algorithms.darts.runner")
+        mod = load_runner_module(algo)
+        self.assertTrue(hasattr(mod, "run"))
+        self.assertTrue(hasattr(mod, "render_artifacts"))
+
+    def test_load_rsps_runner_module(self):
+        from nas.algorithms.registry import load_runner_module
+
+        algo = SimpleNamespace(code="rsps", entry="nas.algorithms.rsps.runner")
+        mod = load_runner_module(algo)
+        self.assertTrue(hasattr(mod, "run"))
+        self.assertTrue(hasattr(mod, "run_retrain"))
+        self.assertTrue(hasattr(mod, "render_artifacts"))
+
+    def test_load_snas_runner_module(self):
+        from nas.algorithms.registry import load_runner_module
+
+        algo = SimpleNamespace(code="snas", entry="nas.algorithms.snas.runner")
+        mod = load_runner_module(algo)
+        self.assertTrue(hasattr(mod, "run"))
+        self.assertTrue(hasattr(mod, "run_retrain"))
+        self.assertTrue(hasattr(mod, "render_artifacts"))
+
+    def test_load_re_runner_module(self):
+        from nas.algorithms.registry import load_runner_module
+
+        algo = SimpleNamespace(code="re", entry="nas.algorithms.re.runner")
+        mod = load_runner_module(algo)
+        self.assertTrue(hasattr(mod, "run"))
+        self.assertTrue(hasattr(mod, "run_retrain"))
+        self.assertTrue(hasattr(mod, "render_artifacts"))
+
+
+class SnasNetworkTest(SimpleTestCase):
+    def test_gumbel_softmax_shape(self):
+        import torch
+
+        from nas.algorithms.snas.network import gumbel_softmax
+
+        logits = torch.randn(4, 8)
+        weights = gumbel_softmax(logits, tau=1.0, hard=True)
+        self.assertEqual(weights.shape, logits.shape)
+        self.assertAlmostEqual(weights.sum(dim=-1).mean().item(), 1.0, places=4)
+
+    def test_temperature_schedule(self):
+        from nas.algorithms.snas.search import _temperature_for_epoch
+
+        self.assertAlmostEqual(_temperature_for_epoch(1, 10, 1.0, 0.1), 1.0)
+        self.assertAlmostEqual(_temperature_for_epoch(10, 10, 1.0, 0.1), 0.1)
+
+
+class RspsGenotypeTest(SimpleTestCase):
+    def test_sample_random_genotype_shape(self):
+        import numpy as np
+
+        from nas.algorithms.rsps.genotype_utils import sample_random_genotype
+
+        rng = np.random.default_rng(0)
+        gt = sample_random_genotype(rng=rng)
+        self.assertEqual(len(gt.normal), 8)
+        self.assertEqual(len(gt.reduce), 8)
+        for op, src in gt.normal:
+            self.assertNotEqual(op, "none")
+            self.assertGreaterEqual(src, 0)
+
+    def test_gene_to_weight_matrix_one_hot(self):
+        from nas.algorithms.darts.genotypes import DARTS_V1
+        from nas.algorithms.rsps.genotype_utils import gene_to_weight_matrix
+
+        mat = gene_to_weight_matrix(DARTS_V1.normal, steps=4)
+        self.assertEqual(tuple(mat.shape), (14, 8))
+        row_sums = mat.sum(dim=1)
+        used_rows = (row_sums > 0).sum().item()
+        self.assertEqual(used_rows, 8)
+
+    def test_forward_with_genotype_runs(self):
+        import torch
+        import torch.nn as nn
+
+        from nas.algorithms.darts.genotypes import DARTS_V1
+        from nas.algorithms.darts.ops import Network
+        from nas.algorithms.rsps.genotype_utils import forward_with_genotype
+
+        model = Network(4, 10, 4, nn.CrossEntropyLoss(), in_channels=1)
+        x = torch.randn(2, 1, 28, 28)
+        logits = forward_with_genotype(model, x, DARTS_V1)
+        self.assertEqual(tuple(logits.shape), (2, 10))
+
+
+class ResolveSearchEpochsTest(SimpleTestCase):
+    def test_warmup_plus_samples_total_epochs(self):
+        from nas.validation import resolve_search_total_epochs
+
+        algo = SimpleNamespace(
+            code="rsps",
+            capabilities={"search_steps": "warmup_plus_samples"},
+        )
+        self.assertEqual(
+            resolve_search_total_epochs(algo, {"warmup_epochs": 3, "num_samples": 10}),
+            13,
+        )
+
+    def test_darts_total_epochs(self):
+        from nas.validation import resolve_search_total_epochs
+
+        algo = SimpleNamespace(code="darts", capabilities={"search_steps": "epochs"})
+        self.assertEqual(resolve_search_total_epochs(algo, {"epochs": 50}), 50)
+
+
+class ExecuteDispatchTest(SimpleTestCase):
+    def test_execute_unknown_entry_marks_failed(self):
+        from unittest.mock import patch
+
+        from nas.algorithms import execute
+
+        task = SimpleNamespace(
+            id=1, status="pending", current_phase="search",
+            algorithm=SimpleNamespace(code="missing", entry=""),
+        )
+        with patch("nas.algorithms.NasTask") as mock_task_model:
+            mock_task_model.objects.select_related.return_value.get.return_value = task
+            execute(1)
+            mock_task_model.objects.filter.assert_called()
+
+    def test_execute_retrain_without_capability(self):
+        from unittest.mock import patch
+
+        from nas.algorithms import execute
+
+        task = SimpleNamespace(
+            id=2, status="pending", current_phase="retrain",
+            algorithm=SimpleNamespace(code="x", entry="nas.algorithms.darts.runner", capabilities={"phases": ["search"]}),
+        )
+        with patch("nas.algorithms.NasTask") as mock_task_model:
+            mock_task_model.objects.select_related.return_value.get.return_value = task
+            execute(2)
+            update_call = mock_task_model.objects.filter.return_value.update
+            self.assertTrue(update_call.called)
+
+
+class DartsSearchIntegrationTest(TestCase):
+    """真实 PyTorch 训练: DARTS run_search CPU 最小配置(MNIST, max_batches=2)"""
+
+    def test_run_search_cpu_minimal(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("torch 未安装")
+
+        from nas.models import NasDataset
+        from nas.algorithms.darts.train import run_search
+
+        dataset = NasDataset.objects.filter(code="mnist").first()
+        self.assertIsNotNone(dataset, "缺少 mnist 数据集记录, 请先 migrate")
+
+        task = SimpleNamespace(dataset=dataset)
+        params = {
+            "epochs": 2,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 2,
+            "first_order": True,
+            "device": "cpu",
+            "seed": 42,
+        }
+
+        class _Callbacks:
+            def __init__(self):
+                self.epochs = []
+
+            def is_cancelled(self):
+                return False
+
+            def on_epoch(self, epoch, metrics):
+                self.epochs.append((epoch, metrics))
+
+            def on_epoch_start(self, epoch):
+                pass
+
+            def heartbeat(self, msg=None):
+                pass
+
+            def log(self, *args):
+                pass
+
+        callbacks = _Callbacks()
+        result = run_search(task, params, callbacks)
+
+        self.assertIn("genotype", result)
+        self.assertIsNotNone(result["best_acc"])
+        self.assertEqual(len(callbacks.epochs), 2)
+        for _, metrics in callbacks.epochs:
+            alphas = (metrics.get("extra") or {}).get("alphas") or {}
+            self.assertIn("normal", alphas)
+            self.assertIn("genotype", alphas)
+
+    def test_run_search_accepts_string_max_batches(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("torch 未安装")
+
+        from nas.models import NasDataset
+        from nas.algorithms.darts.train import run_search
+
+        dataset = NasDataset.objects.filter(code="mnist").first()
+        self.assertIsNotNone(dataset, "缺少 mnist 数据集记录, 请先 migrate")
+
+        task = SimpleNamespace(dataset=dataset)
+        params = {
+            "epochs": 1,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": "2",
+            "first_order": True,
+            "device": "cpu",
+            "seed": 42,
+        }
+
+        class _Callbacks:
+            def is_cancelled(self):
+                return False
+
+            def on_epoch(self, epoch, metrics):
+                pass
+
+            def on_epoch_start(self, epoch):
+                pass
+
+            def heartbeat(self, msg=None):
+                pass
+
+            def log(self, *args):
+                pass
+
+        result = run_search(task, params, _Callbacks())
+        self.assertIn("genotype", result)
+
+
+class ReSearchIntegrationTest(TestCase):
+    """真实 PyTorch 训练: RE run_search CPU 最小配置(MNIST)"""
+
+    def test_run_search_cpu_minimal(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("torch 未安装")
+
+        from nas.models import NasDataset
+        from nas.algorithms.re.search import run_search
+
+        dataset = NasDataset.objects.filter(code="mnist").first()
+        self.assertIsNotNone(dataset, "缺少 mnist 数据集记录, 请先 migrate")
+
+        task = SimpleNamespace(dataset=dataset)
+        params = {
+            "warmup_epochs": 1,
+            "population_size": 2,
+            "num_cycles": 2,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 2,
+            "valid_max_batches": 1,
+            "device": "cpu",
+            "seed": 42,
+        }
+
+        class _Callbacks:
+            def __init__(self):
+                self.epochs = []
+
+            def is_cancelled(self):
+                return False
+
+            def on_epoch(self, epoch, metrics):
+                self.epochs.append((epoch, metrics))
+
+            def on_epoch_start(self, epoch):
+                pass
+
+            def heartbeat(self, msg=None):
+                pass
+
+            def log(self, *args):
+                pass
+
+        callbacks = _Callbacks()
+        result = run_search(task, params, callbacks)
+
+        self.assertIn("genotype", result)
+        self.assertIsNotNone(result["best_acc"])
+        self.assertEqual(result["population_size"], 2)
+        self.assertEqual(result["num_cycles"], 2)
+        self.assertEqual(len(callbacks.epochs), 5)
+        cycle_epochs = [m for _, m in callbacks.epochs if (m.get("extra") or {}).get("phase") == "cycle"]
+        init_epochs = [m for _, m in callbacks.epochs if (m.get("extra") or {}).get("phase") == "init"]
+        self.assertEqual(len(cycle_epochs), 2)
+        self.assertEqual(len(init_epochs), 2)
+
+
+class SnasSearchIntegrationTest(TestCase):
+    """真实 PyTorch 训练: SNAS run_search CPU 最小配置(MNIST, max_batches=1)"""
+
+    def test_run_search_cpu_minimal(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("torch 未安装")
+
+        from nas.models import NasDataset
+        from nas.algorithms.snas.search import run_search
+
+        dataset = NasDataset.objects.filter(code="mnist").first()
+        self.assertIsNotNone(dataset, "缺少 mnist 数据集记录, 请先 migrate")
+
+        task = SimpleNamespace(dataset=dataset)
+        params = {
+            "epochs": 2,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 2,
+            "arch_learning_rate": 0.0003,
+            "temperature": 1.0,
+            "device": "cpu",
+            "seed": 42,
+        }
+
+        class _Callbacks:
+            def __init__(self):
+                self.epochs = []
+
+            def is_cancelled(self):
+                return False
+
+            def on_epoch(self, epoch, metrics):
+                self.epochs.append((epoch, metrics))
+
+            def on_epoch_start(self, epoch):
+                pass
+
+            def heartbeat(self, msg=None):
+                pass
+
+            def log(self, *args):
+                pass
+
+        callbacks = _Callbacks()
+        result = run_search(task, params, callbacks)
+
+        self.assertIn("genotype", result)
+        self.assertIsNotNone(result["best_acc"])
+        self.assertEqual(len(callbacks.epochs), 2)
+        for _, metrics in callbacks.epochs:
+            extra = metrics.get("extra") or {}
+            self.assertIn("temperature", extra)
+            self.assertIn("alphas", extra)
+            alphas = extra["alphas"]
+            self.assertIn("normal", alphas)
+            self.assertIn("genotype", alphas)
+
+
+class DartsExportTest(TestCase):
+    """DARTS 导出含 genotype / metrics_search / reproduce.sh"""
+
+    def test_export_includes_core_files(self):
+        import io
+        import zipfile
+
+        from django.core.management import call_command
+
+        from nas.export import build_task_export_zip
+        from nas.models import NasTask
+
+        call_command("nas_seed_demo", "--only", "darts", "--force")
+        task = NasTask.objects.select_related("algorithm", "dataset").filter(task_name__contains="DARTS").first()
+        self.assertIsNotNone(task)
+
+        data, name = build_task_export_zip(task)
+        self.assertIsNotNone(data)
+        self.assertTrue(name.endswith(".zip"))
+
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+            self.assertTrue(any(n.endswith("genotype.json") for n in names))
+            self.assertTrue(any(n.endswith("metrics_search.csv") for n in names))
+            self.assertTrue(any(n.endswith("reproduce.sh") for n in names))
+            self.assertTrue(any(n.endswith("summary.json") for n in names))
+
+
+class ReExportTest(TestCase):
+    """RE 导出含 genotype / metrics_search / reproduce.sh"""
+
+    def test_export_includes_core_files(self):
+        import io
+        import zipfile
+
+        from django.core.management import call_command
+
+        from nas.export import build_task_export_zip
+        from nas.models import NasTask
+
+        call_command("nas_seed_demo", "--only", "re", "--force")
+        task = NasTask.objects.select_related("algorithm", "dataset").filter(
+            task_name="【演示】RE · MNIST 快速搜索",
+        ).first()
+        self.assertIsNotNone(task)
+
+        data, name = build_task_export_zip(task)
+        self.assertIsNotNone(data)
+        self.assertTrue(name.endswith(".zip"))
+
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+            self.assertTrue(any(n.endswith("genotype.json") for n in names))
+            self.assertTrue(any(n.endswith("metrics_search.csv") for n in names))
+            self.assertTrue(any(n.endswith("reproduce.sh") for n in names))
+
+
+class SnasExportTest(TestCase):
+    """SNAS 导出含 genotype / metrics_search / reproduce.sh"""
+
+    def test_export_includes_core_files(self):
+        import io
+        import zipfile
+
+        from django.core.management import call_command
+
+        from nas.export import build_task_export_zip
+        from nas.models import NasTask
+
+        call_command("nas_seed_demo", "--only", "snas", "--force")
+        task = NasTask.objects.select_related("algorithm", "dataset").filter(task_name__contains="SNAS").first()
+        self.assertIsNotNone(task)
+
+        data, name = build_task_export_zip(task)
+        self.assertIsNotNone(data)
+        self.assertTrue(name.endswith(".zip"))
+
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+            self.assertTrue(any(n.endswith("genotype.json") for n in names))
+            self.assertTrue(any(n.endswith("metrics_search.csv") for n in names))
+            self.assertTrue(any(n.endswith("reproduce.sh") for n in names))
+            self.assertTrue(any(n.endswith("summary.json") for n in names))
+
+
+class RspsSearchIntegrationTest(TestCase):
+    """真实 PyTorch 训练: run_search CPU 最小配置(MNIST, max_batches=1)"""
+
+    def test_run_search_cpu_minimal(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("torch 未安装")
+
+        from nas.models import NasDataset
+        from nas.algorithms.rsps.search import run_search
+
+        dataset = NasDataset.objects.filter(code="mnist").first()
+        self.assertIsNotNone(dataset, "缺少 mnist 数据集记录, 请先 migrate")
+
+        task = SimpleNamespace(dataset=dataset)
+        params = {
+            "warmup_epochs": 1,
+            "num_samples": 2,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 2,
+            "valid_max_batches": 1,
+            "device": "cpu",
+            "seed": 42,
+        }
+
+        class _Callbacks:
+            def __init__(self):
+                self.epochs = []
+
+            def is_cancelled(self):
+                return False
+
+            def on_epoch(self, epoch, metrics):
+                self.epochs.append((epoch, metrics))
+
+            def on_epoch_start(self, epoch):
+                pass
+
+            def heartbeat(self, msg=None):
+                pass
+
+            def log(self, *args):
+                pass
+
+        callbacks = _Callbacks()
+        result = run_search(task, params, callbacks)
+
+        self.assertIn("genotype", result)
+        self.assertEqual(result["samples_evaluated"], 2)
+        self.assertIsNotNone(result["best_acc"])
+        self.assertEqual(len(result["sample_history"]), 2)
+        for item in result["sample_history"]:
+            self.assertIn("step", item)
+            self.assertIn("is_best", item)
+        self.assertEqual(len(callbacks.epochs), 3)
+        sample_epochs = [m for _, m in callbacks.epochs if (m.get("extra") or {}).get("phase") == "sample"]
+        self.assertEqual(len(sample_epochs), 2)
+        for metrics in sample_epochs:
+            self.assertIn("genotype", metrics.get("extra") or {})
+        warmup_epochs = [m for _, m in callbacks.epochs if (m.get("extra") or {}).get("phase") == "warmup"]
+        self.assertEqual(len(warmup_epochs), 1)
+        self.assertTrue(warmup_epochs[0].get("extra", {}).get("val_probe"))
+
+    def test_warmup_best_keeps_probe_genotype(self):
+        from unittest.mock import patch
+
+        from nas.models import NasDataset
+        from nas.algorithms.darts.genotypes import genotype_to_dict
+        from nas.algorithms.rsps import search as rsps_search
+        from nas.algorithms.rsps.search import run_search
+
+        dataset = NasDataset.objects.filter(code="mnist").first()
+        self.assertIsNotNone(dataset, "缺少 mnist 数据集记录, 请先 migrate")
+
+        task = SimpleNamespace(dataset=dataset, algorithm=None)
+        params = {
+            "warmup_epochs": 1,
+            "num_samples": 2,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 1,
+            "valid_max_batches": 1,
+            "device": "cpu",
+            "seed": 42,
+        }
+
+        captured_probe = {}
+
+        class _Callbacks:
+            def is_cancelled(self):
+                return False
+
+            def on_epoch(self, epoch, metrics):
+                pass
+
+            def on_epoch_start(self, epoch):
+                pass
+
+            def heartbeat(self, msg=None):
+                pass
+
+            def log(self, *args):
+                pass
+
+        call_idx = {"n": 0}
+
+        def _infer_side_effect(valid_queue, model, genotype, criterion, device, max_batches=None):
+            call_idx["n"] += 1
+            if call_idx["n"] == 1:
+                captured_probe["genotype"] = genotype
+                return 0.1, 99.0
+            return 0.5, 10.0
+
+        with patch.object(rsps_search, "_infer_genotype", side_effect=_infer_side_effect):
+            result = run_search(task, params, _Callbacks())
+
+        self.assertEqual(result["best_acc"], 99.0)
+        self.assertIsNotNone(captured_probe.get("genotype"))
+        self.assertEqual(
+            genotype_to_dict(result["genotype"]),
+            genotype_to_dict(captured_probe["genotype"]),
+        )
+
+
+class RspsExportTest(TestCase):
+    """RSPS 导出含 sample_history / sample_genotypes"""
+
+    def test_export_includes_sample_files(self):
+        import io
+        import zipfile
+
+        from django.core.management import call_command
+
+        from nas.export import build_task_export_zip
+        from nas.models import NasTask
+
+        call_command("nas_seed_demo", "--only", "rsps", "--force")
+        task = NasTask.objects.select_related("algorithm", "dataset").filter(task_name__contains="RSPS").first()
+        self.assertIsNotNone(task)
+
+        data, name = build_task_export_zip(task)
+        self.assertIsNotNone(data)
+        self.assertTrue(name.endswith(".zip"))
+
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+            self.assertTrue(any(n.endswith("sample_history.json") for n in names))
+            self.assertTrue(any(n.endswith("sample_genotypes.json") for n in names))
+            self.assertTrue(any(n.endswith("sample_history.csv") for n in names))
+            search_csv = next(n for n in names if n.endswith("metrics_search.csv"))
+            csv_body = zf.read(search_csv).decode("utf-8")
+            self.assertIn("extra_phase", csv_body)
+
+
+class RetrainAlignmentTest(SimpleTestCase):
+    def test_validate_retrain_alignment_rejects_downscale(self):
+        from nas.validation import validate_retrain_alignment
+
+        errors = validate_retrain_alignment(
+            {"init_channels": 16, "layers": 8},
+            {"init_channels": 8, "layers": 4},
+        )
+        self.assertEqual(len(errors), 2)
+        self.assertIn("初始通道数", errors[0])
+        self.assertIn("网络层数", errors[1])
+
+    def test_validate_retrain_alignment_allows_paper_upscale(self):
+        from nas.validation import validate_retrain_alignment
+
+        errors = validate_retrain_alignment(
+            {"init_channels": 16, "layers": 8},
+            {"init_channels": 36, "layers": 20},
+        )
+        self.assertEqual(errors, [])
+
+    def test_validate_retrain_alignment_allows_equal_scale(self):
+        from nas.validation import validate_retrain_alignment
+
+        errors = validate_retrain_alignment(
+            {"init_channels": 8, "layers": 4},
+            {"init_channels": 8, "layers": 4},
+        )
+        self.assertEqual(errors, [])
+
+    def test_inherit_retrain_from_search(self):
+        from nas.validation import inherit_retrain_from_search
+
+        merged = inherit_retrain_from_search(
+            {"init_channels": 8, "layers": 4, "device": "cpu"},
+            {"epochs": 20},
+        )
+        self.assertEqual(merged["init_channels"], 8)
+        self.assertEqual(merged["layers"], 4)
+
+
+class PresetInferTest(TestCase):
+    def test_infer_search_preset_darts_quick(self):
+        from nas.algorithms.presets import infer_search_preset
+        from nas.models import NasAlgorithm
+
+        algo = NasAlgorithm.objects.filter(code="darts").first()
+        if not algo:
+            self.skipTest("缺少 darts 算法记录")
+        preset = infer_search_preset(algo, {"epochs": 3, "init_channels": 8, "layers": 4, "max_batches": 8})
+        self.assertEqual(preset, "quick")
+
+    def test_infer_search_preset_re_quick(self):
+        from nas.algorithms.presets import infer_search_preset
+        from nas.models import NasAlgorithm
+
+        algo = NasAlgorithm.objects.filter(code="re").first()
+        self.assertIsNotNone(algo)
+        preset = infer_search_preset(
+            algo,
+            {
+                "warmup_epochs": 1,
+                "population_size": 4,
+                "num_cycles": 4,
+                "init_channels": 8,
+                "layers": 4,
+                "batch_size": 32,
+                "max_batches": 4,
+                "valid_max_batches": 2,
+                "device": "cpu",
+            },
+        )
+        self.assertEqual(preset, "quick")
+
+    def test_infer_search_preset_snas_quick(self):
+        from nas.algorithms.presets import infer_search_preset
+        from nas.models import NasAlgorithm
+
+        algo = NasAlgorithm.objects.filter(code="snas").first()
+        self.assertIsNotNone(algo)
+        preset = infer_search_preset(
+            algo,
+            {
+                "epochs": 3,
+                "init_channels": 8,
+                "layers": 4,
+                "batch_size": 32,
+                "arch_learning_rate": 0.0003,
+                "temperature": 1.0,
+                "max_batches": 8,
+                "device": "cpu",
+            },
+        )
+        self.assertEqual(preset, "quick")
+
+    def test_infer_search_preset_rsps_demo(self):
+        from nas.algorithms.presets import infer_search_preset
+        from nas.models import NasAlgorithm
+
+        algo = NasAlgorithm.objects.filter(code="rsps").first()
+        if not algo:
+            self.skipTest("缺少 rsps 算法记录")
+        preset = infer_search_preset(
+            algo,
+            {"warmup_epochs": 2, "num_samples": 8, "init_channels": 8, "layers": 4, "valid_max_batches": 4},
+        )
+        self.assertEqual(preset, "demo")
+
+
+class CompareBaselineTest(TestCase):
+    def test_baseline_row_rsps_only(self):
+        from django.core.management import call_command
+
+        from nas.models import NasTask
+        from nas.views import _task_baseline_row, build_baseline_compare_data
+
+        call_command("nas_seed_demo", "--only", "rsps", "--force")
+        task = NasTask.objects.select_related("algorithm", "dataset").filter(task_name__contains="RSPS").first()
+        self.assertIsNotNone(task)
+
+        row = _task_baseline_row(task)
+        self.assertEqual(row["algorithm_code"], "rsps")
+        self.assertIsNotNone(row["search_best_acc"])
+
+        data = build_baseline_compare_data(task)
+        self.assertTrue(data["supported"])
+        self.assertEqual(data["peer_algorithm_code"], "darts")
+        self.assertIsNone(data["peer"])
+
+    def test_baseline_compare_both_demos(self):
+        from django.core.management import call_command
+
+        from nas.models import NasTask
+        from nas.views import build_baseline_compare_data
+
+        call_command("nas_seed_demo", "--force")
+        rsps_task = NasTask.objects.select_related("algorithm", "dataset").filter(task_name__contains="RSPS").first()
+        darts_task = NasTask.objects.select_related("algorithm", "dataset").filter(task_name__contains="DARTS").first()
+        self.assertIsNotNone(rsps_task)
+        self.assertIsNotNone(darts_task)
+
+        rsps_data = build_baseline_compare_data(rsps_task)
+        self.assertTrue(rsps_data["supported"])
+        self.assertEqual(rsps_data["peer_algorithm_code"], "darts")
+        self.assertIsNotNone(rsps_data["peer"])
+        self.assertEqual(rsps_data["peer"]["algorithm_code"], "darts")
+
+        darts_data = build_baseline_compare_data(darts_task)
+        self.assertTrue(darts_data["supported"])
+        self.assertEqual(darts_data["peer_algorithm_code"], "rsps")
+        self.assertIsNotNone(darts_data["peer"])
+        self.assertEqual(darts_data["peer"]["algorithm_code"], "rsps")
+        self.assertIn("fairness_note", darts_data)
+        self.assertIn("preset_matched", darts_data)
+        self.assertIn("search_preset", darts_data["current"])
+
+
+class NasSeedDemoTest(TestCase):
+    """nas_seed_demo: RSPS/SNAS 演示任务含扩展指标"""
+
+    def test_seed_re_demo_creates_cycle_metrics(self):
+        from django.core.management import call_command
+
+        from nas.models import NasMetric, NasTask
+
+        call_command("nas_seed_demo", "--only", "re", "--force")
+        task = NasTask.objects.filter(task_name="【演示】RE · MNIST 快速搜索").first()
+        self.assertIsNotNone(task)
+        cycles = NasMetric.objects.filter(task=task, extra__phase="cycle")
+        inits = NasMetric.objects.filter(task=task, extra__phase="init")
+        self.assertEqual(cycles.count(), 4)
+        self.assertEqual(inits.count(), 4)
+        self.assertIsNotNone(task.result)
+        self.assertIn("cycle_history", task.result.result_payload or {})
+
+    def test_seed_snas_demo_creates_alpha_metrics(self):
+        from django.core.management import call_command
+
+        from nas.models import NasMetric, NasTask
+
+        call_command("nas_seed_demo", "--only", "snas", "--force")
+        task = NasTask.objects.filter(task_name__contains="SNAS").first()
+        self.assertIsNotNone(task)
+        metrics = NasMetric.objects.filter(task=task, phase="search").order_by("epoch")
+        self.assertEqual(metrics.count(), 5)
+        for metric in metrics:
+            extra = metric.extra or {}
+            self.assertIn("alphas", extra)
+            self.assertIn("temperature", extra)
+        self.assertIsNotNone(task.result)
+        self.assertIsNotNone(task.result.genotype)
+
+    def test_seed_rsps_demo_creates_sample_metrics(self):
+        from django.core.management import call_command
+
+        from nas.models import NasMetric, NasTask
+
+        call_command("nas_seed_demo", "--only", "rsps", "--force")
+        task = NasTask.objects.filter(task_name__contains="RSPS").first()
+        self.assertIsNotNone(task)
+        samples = NasMetric.objects.filter(task=task, extra__phase="sample")
+        self.assertEqual(samples.count(), 4)
+        self.assertIsNotNone(task.result)
+        self.assertIn("sample_history", task.result.result_payload or {})
+
+
+class DatasetsRegistryTest(SimpleTestCase):
+    def test_builtin_datasets_registered(self):
+        from nas.datasets import list_supported_datasets
+
+        codes = list_supported_datasets()
+        self.assertIn("cifar10", codes)
+        self.assertIn("cifar100", codes)
+        self.assertIn("mnist", codes)
+
+
+class PresetCatalogTest(TestCase):
+    def test_get_preset_catalog_darts_and_rsps(self):
+        from nas.algorithms.presets import get_preset_catalog
+        from nas.models import NasAlgorithm
+
+        darts = NasAlgorithm.objects.filter(code="darts").first()
+        rsps = NasAlgorithm.objects.filter(code="rsps").first()
+        self.assertIsNotNone(darts)
+        self.assertIsNotNone(rsps)
+
+        darts_catalog = get_preset_catalog(darts)
+        rsps_catalog = get_preset_catalog(rsps)
+        self.assertIn("search", darts_catalog)
+        self.assertIn("retrain_hints", rsps_catalog)
+        self.assertIn("paper", darts_catalog["search_hints"])
+        self.assertIn("retrain_scale", darts_catalog["notes"])
+
+    def test_algorithm_serializer_includes_preset_catalog(self):
+        from nas.models import NasAlgorithm
+        from nas.serializers import NasAlgorithmSerializer
+
+        algo = NasAlgorithm.objects.filter(code="darts").first()
+        self.assertIsNotNone(algo)
+        data = NasAlgorithmSerializer(algo).data
+        self.assertIn("preset_catalog", data)
+        self.assertIn("search", data["preset_catalog"])
+
+    def test_get_preset_catalog_re(self):
+        from nas.algorithms.presets import get_preset_catalog
+        from nas.models import NasAlgorithm
+
+        algo = NasAlgorithm.objects.filter(code="re").first()
+        self.assertIsNotNone(algo)
+        catalog = get_preset_catalog(algo)
+        self.assertIn("search", catalog)
+        self.assertIn("population_size", catalog["search"]["quick"])
+        self.assertIn("retrain", catalog)
+
+    def test_re_params_schema_has_export_onnx(self):
+        from nas.models import NasAlgorithm
+
+        algo = NasAlgorithm.objects.filter(code="re").first()
+        self.assertIsNotNone(algo)
+        self.assertIn("population_size", algo.params_schema)
+        self.assertIn("num_cycles", algo.params_schema)
+        self.assertIn("export_onnx", algo.retrain_params_schema)
+
+    def test_builtin_algorithm_descriptions(self):
+        from nas.algorithms.descriptions import ALGORITHM_DESCRIPTIONS
+        from nas.models import NasAlgorithm
+
+        for code in ("darts", "snas", "rsps", "re"):
+            algo = NasAlgorithm.objects.filter(code=code).first()
+            self.assertIsNotNone(algo, code)
+            self.assertTrue((algo.description or "").strip(), code)
+            self.assertIn(code, ALGORITHM_DESCRIPTIONS)
+            self.assertEqual(algo.description, ALGORITHM_DESCRIPTIONS[code])
+
+    def test_get_preset_catalog_snas(self):
+        from nas.algorithms.presets import get_preset_catalog
+        from nas.models import NasAlgorithm
+
+        algo = NasAlgorithm.objects.filter(code="snas").first()
+        self.assertIsNotNone(algo)
+        catalog = get_preset_catalog(algo)
+        self.assertIn("search", catalog)
+        self.assertIn("arch_learning_rate", catalog["search"]["quick"])
+        self.assertIn("retrain", catalog)
+
+    def test_snas_params_schema_has_arch_learning_rate(self):
+        from nas.models import NasAlgorithm
+
+        algo = NasAlgorithm.objects.filter(code="snas").first()
+        self.assertIsNotNone(algo)
+        self.assertIn("arch_learning_rate", algo.params_schema)
+        self.assertIn("temperature", algo.params_schema)
+        self.assertIn("epochs", algo.retrain_params_schema)
+        self.assertIn("export_onnx", algo.retrain_params_schema)
+
+
+class AlgorithmScaffoldTest(TestCase):
+    """算法脚手架: 文件生成 + 创建 API 自动 scaffold"""
+
+    CODE = "_test_ui_scaffold_algo"
+
+    def _cleanup_artifacts(self):
+        from django.conf import settings
+
+        from nas.models import NasAlgorithm
+
+        algo_dir = os.path.join(settings.BASE_DIR, "plugins", "nas", "algorithms", self.CODE)
+        test_file = os.path.join(settings.BASE_DIR, "plugins", "nas", f"tests_scaffold_{self.CODE}.py")
+        if os.path.isdir(algo_dir):
+            import shutil
+
+            shutil.rmtree(algo_dir)
+        if os.path.isfile(test_file):
+            os.remove(test_file)
+        NasAlgorithm.objects.filter(code=self.CODE).delete()
+
+    def setUp(self):
+        self._cleanup_artifacts()
+
+    def tearDown(self):
+        self._cleanup_artifacts()
+
+    def test_scaffold_algorithm_creates_runner(self):
+        from nas.scaffold import default_entry, normalize_algorithm_code, scaffold_algorithm
+
+        self.assertEqual(normalize_algorithm_code("My-Algo"), "my_algo")
+        result = scaffold_algorithm(self.CODE, "Test Algo")
+        self.assertTrue(result["created_runner"])
+        self.assertTrue(os.path.isfile(result["runner_path"]))
+        self.assertEqual(result["entry"], default_entry(self.CODE))
+
+    def test_scaffold_skips_existing_without_force(self):
+        from nas.scaffold import scaffold_algorithm
+
+        first = scaffold_algorithm(self.CODE, "Test Algo")
+        second = scaffold_algorithm(self.CODE, "Test Algo", force=False)
+        self.assertTrue(first["created_runner"])
+        self.assertFalse(second["created_runner"])
+        self.assertTrue(second["skipped_runner"])
+
+    def test_algorithm_create_via_serializer(self):
+        from nas.models import NasAlgorithm
+        from nas.serializers import NasAlgorithmSerializer
+
+        ser = NasAlgorithmSerializer(
+            data={
+                "name": "UI Test",
+                "code": self.CODE,
+                "status": True,
+            }
+        )
+        self.assertTrue(ser.is_valid(), ser.errors)
+        instance = ser.save()
+        self.assertTrue(NasAlgorithm.objects.filter(id=instance.id).exists())
+        self.assertEqual(instance.entry, f"nas.algorithms.{self.CODE}.runner")
+        self.assertEqual(instance.default_params.get("epochs"), 10)
+        meta = getattr(ser, "_scaffold_meta", {})
+        self.assertTrue(meta.get("runner_loaded"))
+        self.assertTrue(meta.get("next_steps"))
+
+    def test_algorithm_viewset_create_includes_scaffold_meta(self):
+        from rest_framework.request import Request
+        from rest_framework.test import APIRequestFactory
+
+        from nas.views import NasAlgorithmViewSet
+
+        payload = {"name": "ViewSet Test", "code": self.CODE, "status": True}
+        django_request = APIRequestFactory().post("/api/nas/algorithm/", payload, format="json")
+        request = Request(django_request)
+        request._full_data = payload
+        viewset = NasAlgorithmViewSet()
+        viewset.action = "create"
+        viewset.request = request
+        viewset.format_kwarg = None
+        response = viewset.create(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("scaffold_meta", response.data["data"])
+        self.assertTrue(response.data["data"]["scaffold_meta"].get("runner_loaded"))
+
+
+class NasApiActionTest(TestCase):
+    """ViewSet action 直连测试(绕过 HTTP 鉴权层)"""
+
+    def _request(self, method="get", path="/"):
+        from rest_framework.request import Request
+        from rest_framework.test import APIRequestFactory
+
+        factory = APIRequestFactory()
+        django_request = getattr(factory, method)(path, HTTP_USER_AGENT="nas-test")
+        return Request(django_request)
+
+    def test_health_action(self):
+        from nas.views import NasTaskViewSet
+
+        viewset = NasTaskViewSet()
+        response = viewset.health(self._request())
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("data", response.data)
+
+    def test_active_action(self):
+        from nas.views import NasTaskViewSet
+
+        viewset = NasTaskViewSet()
+        response = viewset.active(self._request())
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("count", response.data["data"])
+
+    def test_worker_status_action(self):
+        from nas.views import NasTaskViewSet
+
+        viewset = NasTaskViewSet()
+        response = viewset.worker_status(self._request())
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("redis", response.data["data"])
+
+    def test_export_action_returns_zip(self):
+        from django.core.management import call_command
+
+        from nas.models import NasTask
+        from nas.views import NasTaskViewSet
+
+        call_command("nas_seed_demo", "--only", "darts", "--force")
+        task = NasTask.objects.filter(task_name__contains="DARTS").first()
+        self.assertIsNotNone(task)
+
+        viewset = NasTaskViewSet()
+        response = viewset.export(self._request(), pk=task.id)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/zip")
+        self.assertTrue(len(response.content) > 100)
+
+    def test_submit_action_resets_task(self):
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        from nas.models import NasMetric, NasResult, NasTask
+        from nas.views import NasTaskViewSet
+
+        call_command("nas_seed_demo", "--only", "darts", "--force")
+        task = NasTask.objects.filter(task_name__contains="DARTS").first()
+        self.assertIsNotNone(task)
+        NasTask.objects.filter(id=task.id).update(status="success", current_phase="search")
+
+        viewset = NasTaskViewSet()
+        with patch("nas.cli_actions.dispatch_task", return_value="thread"):
+            response = viewset.submit(self._request(method="post"), pk=task.id)
+
+        self.assertEqual(response.status_code, 200)
+        task.refresh_from_db()
+        self.assertEqual(task.status, "pending")
+        self.assertEqual(task.current_phase, "search")
+        self.assertFalse(NasMetric.objects.filter(task_id=task.id).exists())
+        self.assertFalse(NasResult.objects.filter(task_id=task.id).exists())
+
+    def test_metrics_queryset_for_task(self):
+        from django.core.management import call_command
+
+        from nas.models import NasMetric, NasTask
+
+        call_command("nas_seed_demo", "--only", "rsps", "--force")
+        task = NasTask.objects.filter(task_name__contains="RSPS").first()
+        self.assertIsNotNone(task)
+        metrics = NasMetric.objects.filter(task_id=task.id).order_by("epoch")
+        self.assertGreater(metrics.count(), 0)
+        self.assertEqual(metrics.first().phase, "search")
+
+
+class ImageFolderDatasetTest(TestCase):
+    """ImageFolder 自定义数据集校验与注册"""
+
+    def test_validate_dataset_ready_requires_path(self):
+        from nas.models import NasDataset
+        from nas.validation import validate_dataset_ready
+
+        ds = NasDataset(code="imagefolder", name="test", path="", task_type="classification")
+        err = validate_dataset_ready(ds)
+        self.assertIn("必须配置数据路径", err)
+
+    def test_imagefolder_registered(self):
+        from nas.datasets.registry import SEARCH_BUILDERS
+
+        self.assertIn("imagefolder", SEARCH_BUILDERS)
+
+    def test_resolve_imagefolder_alias_code(self):
+        from nas.datasets.imagefolder import resolve_imagefolder_builder
+        from nas.datasets.registry import SEARCH_BUILDERS
+
+        builder = resolve_imagefolder_builder("imagefolder_mydata", SEARCH_BUILDERS)
+        self.assertIsNotNone(builder)
+
+
+class NasCliActionsTest(TestCase):
+    """CLI 共用动作: 创建任务 / 提交搜索"""
+
+    def test_create_task_from_config(self):
+        from nas.cli_actions import create_task_from_config
+        from nas.models import NasTask
+
+        task = create_task_from_config({
+            "algorithm": "darts",
+            "dataset": "mnist",
+            "search_params": {"epochs": 1, "device": "cpu"},
+            "task_name": "CLI测试任务",
+        })
+        self.assertIsInstance(task, NasTask)
+        self.assertEqual(task.task_name, "CLI测试任务")
+        self.assertEqual(task.algorithm.code, "darts")
+
+    def test_nas_submit_no_dispatch(self):
+        from django.core.management import call_command
+
+        from nas.cli_actions import create_task_from_config
+        from nas.models import NasTask
+
+        task = create_task_from_config({
+            "algorithm": "darts",
+            "dataset": "mnist",
+            "search_params": {"epochs": 1, "device": "cpu"},
+        })
+        call_command("nas_submit", task_id=task.id, phase="search", no_dispatch=True)
+        task.refresh_from_db()
+        self.assertEqual(task.status, "pending")
+        self.assertEqual(task.current_phase, "search")
+
+
+class RegistryEntryPointTest(TestCase):
+    """entry_points 插件算法解析"""
+
+    def test_list_registered_algorithms(self):
+        from nas.algorithms.registry import list_registered_algorithms
+
+        codes = list_registered_algorithms()
+        self.assertIn("darts", codes)
+        self.assertIn("rsps", codes)
+
+
+class ParetoAnalysisTest(TestCase):
+    """Pareto 前沿计算"""
+
+    def test_compute_pareto_frontier(self):
+        from nas.analysis.pareto import compute_pareto_frontier
+
+        points = [
+            {"task_id": 1, "eval_best_acc": 90.0, "params_m": 1.0, "flops_m": 10.0},
+            {"task_id": 2, "eval_best_acc": 88.0, "params_m": 0.5, "flops_m": 8.0},
+            {"task_id": 3, "eval_best_acc": 85.0, "params_m": 2.0, "flops_m": 20.0},
+        ]
+        data = compute_pareto_frontier(points)
+        self.assertIn(1, data["pareto_ids"])
+        self.assertIn(2, data["pareto_ids"])
+        self.assertNotIn(3, data["pareto_ids"])
+
+
+class ExperimentGroupTest(TestCase):
+    """实验组批量提交与汇总"""
+
+    def test_batch_submit_experiment(self):
+        from unittest.mock import patch
+
+        from nas.experiment import batch_submit_experiment, summarize_experiment_group
+        from nas.models import NasAlgorithm, NasDataset, NasExperimentGroup
+
+        algo = NasAlgorithm.objects.get(code="darts")
+        dataset = NasDataset.objects.get(code="mnist")
+        group = NasExperimentGroup.objects.create(
+            name="测试实验组",
+            algorithm=algo,
+            dataset=dataset,
+            params={"epochs": 1, "device": "cpu", "max_batches": 1},
+            seeds=[1, 2],
+        )
+        with patch("nas.experiment.submit_search") as mock_submit:
+            mock_submit.side_effect = lambda task, dispatch=True: (task, "thread")
+            tasks = batch_submit_experiment(group, dispatch=False)
+        self.assertEqual(len(tasks), 2)
+        summary = summarize_experiment_group(group)
+        self.assertEqual(summary["task_count"], 2)
+        self.assertEqual(summary["status"], "running")
+
+
+class ErrorObservabilityTest(TestCase):
+    """错误双语与日志尾部"""
+
+    def test_humanize_error_en(self):
+        from nas.errors import humanize_error_msg
+
+        msg = humanize_error_msg("CUDA out of memory", lang="en")
+        self.assertIn("GPU out of memory", msg)
+
+    def test_read_task_log_tail(self):
+        from nas.models import NasTask
+        from nas.services import get_task_log_path, read_task_log_tail
+
+        task = NasTask.objects.first()
+        if not task:
+            self.skipTest("无任务数据")
+        path = get_task_log_path(task.id)
+        with open(path, "w", encoding="utf-8") as fp:
+            fp.write("\n".join(f"line{i}" for i in range(50)))
+        task.log_path = path
+        tail = read_task_log_tail(task, lines=5)
+        self.assertIn("line49", tail)
+        self.assertNotIn("line0", tail)
+
+
+class NasMetricsApiTest(TestCase):
+    """metrics 按 task 过滤(ORM + ViewSet 配置)"""
+
+    def test_metrics_filter_by_task(self):
+        from django.core.management import call_command
+
+        from nas.models import NasMetric, NasTask
+        from nas.views import NasMetricViewSet
+
+        call_command("nas_seed_demo", "--only", "darts", "--force")
+        task = NasTask.objects.filter(task_name__contains="DARTS").first()
+        self.assertIsNotNone(task)
+        metrics = NasMetric.objects.filter(task_id=task.id)
+        self.assertGreater(metrics.count(), 0)
+        self.assertIn("task", NasMetricViewSet.filterset_fields)
+
+
+class ParetoApiTest(TestCase):
+    """Pareto 对比 API"""
+
+    def test_pareto_compare_action(self):
+        from django.core.management import call_command
+
+        from nas.models import NasTask
+        from nas.views import NasTaskViewSet
+
+        call_command("nas_seed_demo", "--only", "darts", "--force")
+        call_command("nas_seed_demo", "--only", "rsps", "--force")
+        ids = list(NasTask.objects.filter(status="success").values_list("id", flat=True)[:2])
+        self.assertGreaterEqual(len(ids), 2)
+
+        viewset = NasTaskViewSet()
+        request = type("R", (), {"data": {"task_ids": ids}})()
+        response = viewset.pareto_compare(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("frontier", response.data["data"])
+
+
+class OperationLogLegacyTest(SimpleTestCase):
+    """操作日志: 操作类型中文与摘要推断"""
+
+    def test_task_update_label_and_summary(self):
+        from dvadmin.system.operation_log_legacy import action_type_label, infer_summary
+
+        self.assertEqual(action_type_label("task_update"), "更新任务")
+        log = SimpleNamespace(
+            summary="NAS任务 /api/nas/task/1/",
+            action_type="task_update",
+            request_path="/api/nas/task/1/",
+            request_modular="NAS任务",
+            request_body='{"task_name": "demo-run"}',
+        )
+        self.assertEqual(infer_summary(log), '更新任务「demo-run」')
+
+    def test_task_update_with_task_object(self):
+        from dvadmin.system.operation_log_legacy import infer_summary
+
+        log = SimpleNamespace(
+            summary=None,
+            action_type="task_update",
+            request_path="/api/nas/task/2/",
+        )
+        task = SimpleNamespace(id=2, task_name="rsps-quick")
+        self.assertEqual(infer_summary(log, task=task), '更新任务「rsps-quick」')
+
+
+class RunnerBaseTest(TestCase):
+    """runner_base: 重训前 genotype 校验"""
+
+    def test_require_search_genotype_missing(self):
+        from nas.algorithms.runner_base import require_search_genotype
+        from nas.models import NasAlgorithm, NasDataset, NasTask
+
+        algo = NasAlgorithm.objects.filter(code="darts").first()
+        dataset = NasDataset.objects.filter(code="cifar10").first()
+        self.assertIsNotNone(algo)
+        self.assertIsNotNone(dataset)
+        task = NasTask.objects.create(
+            task_name="runner-base-test",
+            algorithm=algo,
+            dataset=dataset,
+            params={"epochs": 1},
+            status="pending",
+            current_phase="retrain",
+        )
+        result = require_search_genotype(task.id, task, phase="retrain")
+        self.assertIsNone(result)
+        task.refresh_from_db()
+        self.assertEqual(task.status, "failed")
+        self.assertIn("genotype", task.error_msg or "")

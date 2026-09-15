@@ -10,8 +10,10 @@ import zipfile
 
 from django.conf import settings
 
+from nas.algorithms.capabilities import algorithm_has_feature, get_effective_capabilities
 from nas.algorithms.darts.genotypes import alphas_to_genotype_dict
 from nas.models import NasMetric, NasResult
+from nas.reproducibility import build_reproduce_script, capture_env_snapshot
 
 
 def _safe_name(text):
@@ -19,23 +21,32 @@ def _safe_name(text):
     return raw.strip("._") or "task"
 
 
-def _metric_rows(metrics):
+def _metric_rows(metrics, include_extra=False):
     rows = []
     for m in metrics:
-        rows.append({
+        row = {
             "phase": m.phase,
             "epoch": m.epoch,
             "train_loss": m.train_loss,
             "train_acc": m.train_acc,
             "val_loss": m.val_loss,
             "val_acc": m.val_acc,
-        })
+        }
+        if include_extra:
+            extra = m.extra or {}
+            row["extra_phase"] = extra.get("phase")
+            row["sample_idx"] = extra.get("sample_idx")
+            row["is_best"] = extra.get("is_best")
+        rows.append(row)
     return rows
 
 
-def _write_csv(zf, arcname, rows):
+def _write_csv(zf, arcname, rows, fieldnames=None):
+    if not rows:
+        return
+    fieldnames = fieldnames or list(rows[0].keys())
     buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=["phase", "epoch", "train_loss", "train_acc", "val_loss", "val_acc"])
+    writer = csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="ignore")
     writer.writeheader()
     writer.writerows(rows)
     zf.writestr(arcname, buf.getvalue())
@@ -58,6 +69,28 @@ def _epoch_genotypes(metrics):
     return items
 
 
+def _sample_steps(metrics):
+    """采样搜索: 从 NasMetric.extra 提取各随机架构评估步"""
+    items = []
+    for m in metrics:
+        if (m.phase or "search") != "search":
+            continue
+        extra = m.extra or {}
+        if extra.get("phase") != "sample":
+            continue
+        item = {
+            "epoch": m.epoch,
+            "sample_idx": extra.get("sample_idx"),
+            "val_acc": m.val_acc,
+            "val_loss": m.val_loss,
+            "is_best": extra.get("is_best"),
+        }
+        if extra.get("genotype"):
+            item["genotype"] = extra["genotype"]
+        items.append(item)
+    return items
+
+
 def build_task_export_zip(task):
     """
     打包任务结果, 返回 (zip_bytes, filename)
@@ -69,10 +102,29 @@ def build_task_export_zip(task):
         return None, None
 
     folder = f"nas-task-{task.id}-{_safe_name(task.task_name)}"
-    search_rows = _metric_rows([m for m in metrics if (m.phase or "search") == "search"])
+    search_metrics = [m for m in metrics if (m.phase or "search") == "search"]
+    search_rows = _metric_rows(search_metrics, include_extra=True)
     retrain_rows = _metric_rows([m for m in metrics if m.phase == "retrain"])
-    epoch_cells = _epoch_genotypes([m for m in metrics if (m.phase or "search") == "search"])
+    epoch_cells = _epoch_genotypes(search_metrics)
+    sample_steps = _sample_steps(search_metrics)
+    sample_history = None
+    if result and isinstance(result.result_payload, dict):
+        sample_history = result.result_payload.get("sample_history")
+    has_sample_export = bool(sample_steps or sample_history) or algorithm_has_feature(
+        getattr(task, "algorithm", None), "sample_metrics"
+    )
+    algo_caps = get_effective_capabilities(getattr(task, "algorithm", None))
 
+    env_snapshot = task.env_snapshot or capture_env_snapshot(task, task.current_phase)
+    config_yaml = {
+        "task_id": task.id,
+        "task_name": task.task_name,
+        "algorithm": getattr(task.algorithm, "code", None),
+        "dataset": getattr(task.dataset, "code", None),
+        "search_params": task.params,
+        "retrain_params": task.retrain_params,
+        "env": env_snapshot,
+    }
     summary = {
         "task_id": task.id,
         "task_name": task.task_name,
@@ -82,6 +134,7 @@ def build_task_export_zip(task):
         "phase": task.current_phase,
         "params": task.params,
         "retrain_params": task.retrain_params,
+        "env_snapshot": env_snapshot,
         "metrics_note": {
             "search_acc": "超网验证集准确率, 偏乐观, 不对账用",
             "retrain_acc": "派生网络在官方测试集上的准确率, 主结论",
@@ -117,29 +170,95 @@ def build_task_export_zip(task):
         "- summary.json          任务与结果摘要\n"
         "- genotype.json         最终离散架构\n"
         "- genotype.txt          架构文本\n"
-        "- epoch_genotypes.json  搜索过程每轮 argmax 出来的 cell\n"
-        "- metrics_search.csv    搜索曲线\n"
+        "- epoch_genotypes.json  搜索过程每轮 argmax 出来的 cell(DARTS alpha 演化)\n"
+        "- sample_history.json   随机采样各步验证精度(RSPS 等)\n"
+        "- sample_genotypes.json 各采样步离散架构(若指标中已记录)\n"
+        "- metrics_search.csv    搜索曲线(含 extra_phase/sample_idx/is_best)\n"
+        "- sample_history.csv    采样步验证精度(若适用)\n"
         "- metrics_retrain.csv   重训曲线(若已重训)\n"
         "- arch.png              最终架构图(若已生成)\n"
+        "- model.pth             重训最优权重(若已重训)\n"
+        "- model.onnx            重训 ONNX(若 export_onnx=true)\n"
+        "- config.json           完整参数与环境快照\n"
+        "- reproduce.sh          复现说明脚本(含 CLI 命令)\n"
     )
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"{folder}/README.txt", readme)
         zf.writestr(f"{folder}/summary.json", json.dumps(summary, ensure_ascii=False, indent=2))
+        zf.writestr(
+            f"{folder}/config.json",
+            json.dumps(config_yaml, ensure_ascii=False, indent=2),
+        )
+        zf.writestr(
+            f"{folder}/reproduce.sh",
+            build_reproduce_script(
+                task.id,
+                getattr(task.algorithm, "code", None) or "unknown",
+                search_steps=algo_caps.get("search_steps", "epochs"),
+                search_steps_fields=algo_caps.get("search_steps_fields"),
+                search_params=task.params,
+            ),
+        )
         if result and result.genotype:
             zf.writestr(f"{folder}/genotype.json", json.dumps(result.genotype, ensure_ascii=False, indent=2))
         if result and result.genotype_text:
             zf.writestr(f"{folder}/genotype.txt", result.genotype_text + "\n")
         if epoch_cells:
             zf.writestr(f"{folder}/epoch_genotypes.json", json.dumps(epoch_cells, ensure_ascii=False, indent=2))
+        if sample_history:
+            zf.writestr(
+                f"{folder}/sample_history.json",
+                json.dumps(sample_history, ensure_ascii=False, indent=2),
+            )
+        if sample_steps:
+            zf.writestr(
+                f"{folder}/sample_genotypes.json",
+                json.dumps(sample_steps, ensure_ascii=False, indent=2),
+            )
         if search_rows:
-            _write_csv(zf, f"{folder}/metrics_search.csv", search_rows)
+            _write_csv(
+                zf,
+                f"{folder}/metrics_search.csv",
+                search_rows,
+                fieldnames=[
+                    "phase", "epoch", "train_loss", "train_acc", "val_loss", "val_acc",
+                    "extra_phase", "sample_idx", "is_best",
+                ],
+            )
+        if sample_history and has_sample_export:
+            history_rows = []
+            for item in sample_history:
+                if not isinstance(item, dict):
+                    continue
+                history_rows.append({
+                    "sample": item.get("sample"),
+                    "val_acc": item.get("val_acc"),
+                    "step": item.get("step"),
+                    "is_best": item.get("is_best"),
+                })
+            _write_csv(
+                zf,
+                f"{folder}/sample_history.csv",
+                history_rows,
+                fieldnames=["sample", "val_acc", "step", "is_best"],
+            )
         if retrain_rows:
             _write_csv(zf, f"{folder}/metrics_retrain.csv", retrain_rows)
         if result and result.arch_image:
             img_path = os.path.join(settings.MEDIA_ROOT, result.arch_image)
             if os.path.isfile(img_path):
                 zf.write(img_path, f"{folder}/arch.png")
+        if result and result.model_path:
+            model_path = os.path.join(settings.MEDIA_ROOT, result.model_path)
+            if os.path.isfile(model_path):
+                zf.write(model_path, f"{folder}/model.pth")
+        artifacts = (result.artifacts or {}) if result else {}
+        onnx_rel = artifacts.get("onnx")
+        if onnx_rel:
+            onnx_path = os.path.join(settings.MEDIA_ROOT, onnx_rel)
+            if os.path.isfile(onnx_path):
+                zf.write(onnx_path, f"{folder}/model.onnx")
 
     return buf.getvalue(), f"{folder}.zip"

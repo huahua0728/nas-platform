@@ -40,6 +40,10 @@ class NasAlgorithm(CoreModel):
         default=list, blank=True, verbose_name="支持的任务类型",
         help_text="该算法可处理的数据集任务类型, 如 [\"classification\"]; 为空表示不限制",
     )
+    capabilities = models.JSONField(
+        default=dict, blank=True, verbose_name="算法能力",
+        help_text="phases/features/presets/result_type, 供前端与调度层判断重训/架构图等",
+    )
     status = models.BooleanField(default=True, verbose_name="是否启用")
 
     class Meta:
@@ -82,6 +86,43 @@ class NasDataset(CoreModel):
         return f"{self.name}({self.code})"
 
 
+class NasExperimentGroup(CoreModel):
+    """实验组: 同一配置多 seed 批量任务, 便于统计 mean±std"""
+
+    STATUS_CHOICES = (
+        ("pending", "待提交"),
+        ("running", "进行中"),
+        ("success", "全部成功"),
+        ("partial", "部分成功"),
+        ("failed", "失败"),
+    )
+
+    name = models.CharField(max_length=100, verbose_name="实验组名称")
+    algorithm = models.ForeignKey(
+        to=NasAlgorithm, related_name="experiment_groups", on_delete=models.PROTECT,
+        verbose_name="算法", db_constraint=False,
+    )
+    dataset = models.ForeignKey(
+        to=NasDataset, related_name="experiment_groups", on_delete=models.PROTECT,
+        verbose_name="数据集", db_constraint=False,
+    )
+    params = models.JSONField(default=dict, verbose_name="搜索参数")
+    retrain_params = models.JSONField(default=dict, blank=True, verbose_name="重训参数")
+    seeds = models.JSONField(default=list, verbose_name="随机种子列表", help_text="如 [1,2,3]")
+    auto_retrain = models.BooleanField(default=False, verbose_name="搜索完成后自动重训")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="pending", verbose_name="状态")
+    notes = models.TextField(null=True, blank=True, verbose_name="备注")
+
+    class Meta:
+        db_table = table_prefix + "nas_experiment_group"
+        verbose_name = "NAS实验组"
+        verbose_name_plural = verbose_name
+        ordering = ["-create_datetime"]
+
+    def __str__(self):
+        return self.name
+
+
 class NasTask(CoreModel):
     """搜索任务: 一次 算法+数据集+参数 的训练记录, 即历史数据存储"""
 
@@ -98,6 +139,11 @@ class NasTask(CoreModel):
     )
 
     task_name = models.CharField(max_length=100, verbose_name="任务名称")
+    experiment_group = models.ForeignKey(
+        to="NasExperimentGroup", related_name="tasks", null=True, blank=True,
+        on_delete=models.SET_NULL, verbose_name="所属实验组", db_constraint=False,
+    )
+    seed = models.IntegerField(null=True, blank=True, verbose_name="随机种子")
     algorithm = models.ForeignKey(
         to=NasAlgorithm, related_name="tasks", on_delete=models.PROTECT, verbose_name="算法", db_constraint=False
     )
@@ -125,6 +171,10 @@ class NasTask(CoreModel):
     finished_time = models.DateTimeField(null=True, blank=True, verbose_name="结束时间")
     error_msg = models.TextField(null=True, blank=True, verbose_name="错误信息")
     log_path = models.CharField(max_length=500, null=True, blank=True, verbose_name="日志文件路径")
+    env_snapshot = models.JSONField(
+        default=dict, blank=True, verbose_name="环境快照",
+        help_text="训练开始时的 Python/PyTorch/CUDA/参数快照, 用于复现",
+    )
 
     class Meta:
         db_table = table_prefix + "nas_task"
@@ -171,6 +221,18 @@ class NasResult(CoreModel):
     )
     genotype = models.JSONField(null=True, blank=True, verbose_name="架构(genotype)", help_text="结构化架构描述, 供前端绘制架构图")
     genotype_text = models.TextField(null=True, blank=True, verbose_name="架构文本", help_text="原始genotype字符串")
+    result_payload = models.JSONField(
+        null=True, blank=True, verbose_name="结构化结果",
+        help_text="算法自定义 JSON 结果(非 DARTS 算法使用)",
+    )
+    result_summary = models.TextField(
+        null=True, blank=True, verbose_name="结果摘要",
+        help_text="人类可读的结果摘要",
+    )
+    artifacts = models.JSONField(
+        default=dict, blank=True, verbose_name="可视化产物",
+        help_text="如 arch_image / onnx 等路径",
+    )
     best_acc = models.FloatField(null=True, blank=True, verbose_name="搜索最优准确率(%)")
     best_epoch = models.IntegerField(null=True, blank=True, verbose_name="搜索最优轮次")
     eval_best_acc = models.FloatField(

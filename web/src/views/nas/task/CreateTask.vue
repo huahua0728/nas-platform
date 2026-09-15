@@ -13,25 +13,58 @@
 				</el-select>
 			</el-form-item>
 			<el-form-item label="选择数据集" prop="dataset">
-				<el-select v-model="form.dataset" placeholder="请选择数据集" style="width: 100%">
-					<el-option v-for="item in datasets" :key="item.id" :label="item.name" :value="item.id">
+				<el-select
+					v-model="form.dataset"
+					:placeholder="datasetPlaceholder"
+					:disabled="!form.algorithm || !compatibleDatasets.length"
+					style="width: 100%"
+				>
+					<el-option v-for="item in compatibleDatasets" :key="item.id" :label="item.name" :value="item.id">
 						<span>{{ item.name }}</span>
 						<span style="float: right; color: #8492a6; font-size: 12px">{{ item.num_classes }}类 / {{ item.image_size }}x{{ item.image_size }}</span>
 					</el-option>
 				</el-select>
+				<div v-if="form.algorithm && !compatibleDatasets.length" class="param-helper" style="color: #e6a23c">
+					当前算法不支持任何已启用数据集, 请先在数据集管理中检查 task_type 或更换算法。
+				</div>
 			</el-form-item>
 
 			<!-- 根据算法 params_schema 动态渲染的参数表单 -->
 			<template v-if="selectedAlgorithm">
 				<el-divider content-position="left">算法参数</el-divider>
-				<div v-if="selectedAlgorithm.code === 'darts'" class="preset-row">
+				<!-- 参数档位: 由 API preset_catalog 驱动(DARTS/RSPS 等) -->
+				<div v-if="showPresets" class="preset-row">
 					<el-radio-group v-model="preset" size="small" @change="onPresetChange">
-						<el-radio-button value="quick">快速验证(CPU)</el-radio-button>
-						<el-radio-button value="demo">中间档(CPU)</el-radio-button>
-						<el-radio-button value="paper">标准配置</el-radio-button>
+						<el-radio-button v-for="key in presetKeys" :key="key" :value="key">{{ presetLabels[key] || key }}</el-radio-button>
 					</el-radio-group>
-					<span class="preset-hint">{{ DARTS_SEARCH_PRESET_HINTS[preset] }}</span>
+					<span class="preset-hint">{{ presetHint }}</span>
 				</div>
+				<el-alert
+					v-if="showPresets && preset === 'paper'"
+					type="warning"
+					:closable="false"
+					show-icon
+					class="steps-alert"
+					title="paper 档说明"
+					:description="retrainScaleNote"
+				/>
+				<el-alert
+					v-if="usesWarmupSteps"
+					type="info"
+					:closable="false"
+					show-icon
+					class="steps-alert"
+					:title="`任务总步数: ${searchTotalSteps} (= 超网预热 ${form.params.warmup_epochs ?? 0} + 随机采样 ${form.params.num_samples ?? 0})`"
+					description="本算法无「搜索轮次(epochs)」字段; 进度条按预热 + 采样总步数推进。"
+				/>
+				<el-alert
+					v-else-if="searchTotalSteps > 0"
+					type="info"
+					:closable="false"
+					show-icon
+					class="steps-alert"
+					:title="searchStepsAlertTitle"
+				/>
 				<el-form-item
 					v-for="(schema, key) in selectedAlgorithm.params_schema"
 					:key="key"
@@ -51,6 +84,7 @@
 						<el-option v-for="opt in schema.options" :key="opt" :label="opt" :value="opt" />
 					</el-select>
 					<el-input v-else v-model="form.params[key]" />
+					<div v-if="schema.helper" class="param-helper">{{ schema.helper }}</div>
 				</el-form-item>
 			</template>
 		</el-form>
@@ -66,8 +100,24 @@ import { ref, reactive, computed } from 'vue';
 import { ElMessage } from 'element-plus';
 import { GetAll as GetAlgorithms } from '../algorithm/api';
 import { GetAll as GetDatasets } from '../dataset/api';
+import { filterDatasetsForAlgorithm } from '../shared/datasetCompat';
 import { AddObj, SubmitTask } from './api';
-import { applyPresetToParams, DARTS_SEARCH_PRESET_HINTS, DARTS_SEARCH_PRESETS, type DartsPreset } from './presets';
+import { hasPresets, normalizeCapabilities, usesWarmupPlusSamples } from './capabilities';
+import {
+	applyPresetToParams,
+	getRetrainScaleNote,
+	getSearchPresetHintsForAlgorithm,
+	getPresetLabels,
+	getSearchPresetsForAlgorithm,
+	resolveSearchTotalSteps,
+	type SearchPreset,
+} from './presets';
+
+const presetKeys = computed(() => {
+	const keys = Object.keys(getSearchPresetsForAlgorithm(algoCaps.value, algorithmCode.value, selectedAlgorithm.value));
+	return (keys.length ? keys : ['quick', 'demo', 'paper']) as SearchPreset[];
+});
+const presetLabels = computed(() => getPresetLabels(selectedAlgorithm.value, algorithmCode.value));
 
 const emit = defineEmits(['success']);
 
@@ -75,9 +125,38 @@ const visible = ref(false);
 const submitting = ref(false);
 const formRef = ref();
 const algorithms = ref<any[]>([]);
-const datasets = ref<any[]>([]);
+const allDatasets = ref<any[]>([]);
 const selectedAlgorithm = ref<any>(null);
-const preset = ref<DartsPreset>('quick');
+const compatibleDatasets = computed(() =>
+	filterDatasetsForAlgorithm(allDatasets.value, selectedAlgorithm.value),
+);
+const datasetPlaceholder = computed(() => {
+	if (!form.algorithm) return '请先选择算法';
+	if (!compatibleDatasets.value.length) return '无兼容数据集';
+	return '请选择数据集';
+});
+const preset = ref<SearchPreset>('quick');
+const algorithmCode = computed(() => selectedAlgorithm.value?.code as string | undefined);
+const algoCaps = computed(() =>
+	normalizeCapabilities(
+		selectedAlgorithm.value?.capabilities_normalized || selectedAlgorithm.value?.capabilities,
+		algorithmCode.value,
+	),
+);
+const showPresets = computed(() => hasPresets(algoCaps.value, algorithmCode.value));
+const usesWarmupSteps = computed(() => usesWarmupPlusSamples(algoCaps.value, algorithmCode.value));
+const presetHint = computed(
+	() => getSearchPresetHintsForAlgorithm(algoCaps.value, algorithmCode.value, selectedAlgorithm.value)[preset.value],
+);
+const retrainScaleNote = computed(() => getRetrainScaleNote(selectedAlgorithm.value, algorithmCode.value));
+const searchTotalSteps = computed(() => resolveSearchTotalSteps(algoCaps.value, form.params, algorithmCode.value));
+const searchStepsAlertTitle = computed(() => {
+	const fields = algoCaps.value.search_steps_fields || [];
+	if (fields.length === 1 && fields[0] === 'num_cycles') {
+		return `进化轮数: ${searchTotalSteps.value}`;
+	}
+	return `搜索轮次: ${searchTotalSteps.value}`;
+});
 
 const form = reactive<any>({
 	task_name: '',
@@ -125,8 +204,9 @@ const fillParamsFromAlgorithm = () => {
 };
 
 const onPresetChange = () => {
-	if (selectedAlgorithm.value?.code !== 'darts') return;
-	applyPresetToParams(selectedAlgorithm.value.params_schema || {}, form.params, DARTS_SEARCH_PRESETS[preset.value]);
+	if (!showPresets.value) return;
+	const presetMap = getSearchPresetsForAlgorithm(algoCaps.value, algorithmCode.value, selectedAlgorithm.value);
+	applyPresetToParams(selectedAlgorithm.value.params_schema || {}, form.params, presetMap[preset.value]);
 };
 
 const onAlgorithmChange = (id: number) => {
@@ -134,6 +214,9 @@ const onAlgorithmChange = (id: number) => {
 	preset.value = 'quick';
 	fillParamsFromAlgorithm();
 	onPresetChange();
+	if (form.dataset && !compatibleDatasets.value.some((d) => d.id === form.dataset)) {
+		form.dataset = null;
+	}
 	formRef.value?.clearValidate();
 };
 
@@ -141,7 +224,7 @@ const open = async () => {
 	visible.value = true;
 	const [algoRes, dsRes]: any = await Promise.all([GetAlgorithms(), GetDatasets()]);
 	algorithms.value = (algoRes.data || []).filter((a: any) => a.status);
-	datasets.value = (dsRes.data || []).filter((d: any) => d.status);
+	allDatasets.value = (dsRes.data || []).filter((d: any) => d.status);
 };
 
 const resetForm = () => {
@@ -188,5 +271,14 @@ defineExpose({ open });
 .preset-hint {
 	color: #909399;
 	font-size: 12px;
+}
+.steps-alert {
+	margin-bottom: 12px;
+}
+.param-helper {
+	margin-top: 4px;
+	color: #909399;
+	font-size: 12px;
+	line-height: 1.4;
 }
 </style>

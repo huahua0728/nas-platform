@@ -1,5 +1,6 @@
 import * as api from './api';
 import { dict, UserPageQuery, AddReq, DelReq, EditReq, CreateCrudOptionsProps, CreateCrudOptionsRet } from '@fast-crud/fast-crud';
+import { ElMessageBox } from 'element-plus';
 
 export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProps): CreateCrudOptionsRet {
 	const pageRequest = async (query: UserPageQuery) => {
@@ -19,7 +20,28 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 	return {
 		crudOptions: {
 			request: { pageRequest, addRequest, editRequest, delRequest },
-			rowHandle: { fixed: 'right', width: 160 },
+			table: {
+				remove: {
+					confirmTitle: '确认删除',
+					confirmFn: async ({ row }: any) => {
+						const name = row?.name || row?.code || '该数据集';
+						await ElMessageBox.confirm(`确定删除数据集「${name}」吗？删除后不可恢复。`, '确认删除', {
+							type: 'warning',
+							confirmButtonText: '确认',
+							cancelButtonText: '取消',
+						});
+					},
+				},
+			},
+			rowHandle: {
+				fixed: 'right',
+				width: 220,
+				buttons: {
+					view: { type: 'text' },
+					edit: { type: 'text' },
+					remove: { type: 'text' },
+				},
+			},
 			columns: {
 				_index: {
 					title: '序号',
@@ -66,7 +88,10 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 					title: '数据路径',
 					type: 'input',
 					column: { minWidth: 200, showOverflowTooltip: true },
-					form: { helper: '数据集在本机的存放路径, 留空则训练时自动下载' },
+					form: {
+						helper:
+							'内置集(CIFAR/MNIST)留空自动下载; ImageFolder 必填 path, 目录含 train/<类名>/ 与 test/<类名>/',
+					},
 				},
 				num_classes: {
 					title: '类别数',

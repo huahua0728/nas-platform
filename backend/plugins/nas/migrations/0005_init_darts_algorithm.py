@@ -51,9 +51,15 @@ FULL_DEFAULT_PARAMS = {
     "device": "auto",
 }
 
+DARTS_DESCRIPTION = (
+    "可微分架构搜索: 在 DARTS 超网上用梯度下降联合优化结构与权重, 输出 Genotype。"
+    "支持搜索/重训/架构演化图/ONNX 导出。"
+)
+
 DARTS_RECORD = {
     "name": "DARTS",
     "category": "differentiable",
+    "description": DARTS_DESCRIPTION,
     "paper": "DARTS: Differentiable Architecture Search (ICLR 2019)",
     "framework": "pytorch",
     "entry": "nas.algorithms.darts.runner",

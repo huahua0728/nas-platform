@@ -1,9 +1,13 @@
 import { request } from '/@/utils/service';
 import { PageQuery, AddReq, DelReq, EditReq, InfoReq } from '@fast-crud/fast-crud';
+import type { BaselineCompareResponse, NasMetric, NasResult, NasTask } from './types';
+
+export type { BaselineCompareResponse, NasMetric, NasResult, NasTask };
 
 export const apiPrefix = '/api/nas/task/';
 export const metricPrefix = '/api/nas/metric/';
 export const resultPrefix = '/api/nas/result/';
+export const experimentPrefix = '/api/nas/experiment/';
 
 export function GetList(query: PageQuery) {
 	return request({
@@ -12,8 +16,8 @@ export function GetList(query: PageQuery) {
 		params: query,
 	});
 }
-export function GetObj(id: InfoReq) {
-	return request({
+export function GetObj(id: number) {
+	return request<{ data: NasTask }>({
 		url: apiPrefix + id + '/',
 		method: 'get',
 	});
@@ -112,6 +116,22 @@ export function GetWorkerStatus() {
 		silent: true,
 	});
 }
+export function GetPlatformHealth() {
+	return request({
+		url: apiPrefix + 'health/',
+		method: 'get',
+		timeout: 15000,
+		silent: true,
+	});
+}
+export function DownloadTaskLog(id: number) {
+	return request({
+		url: apiPrefix + id + '/download_log/',
+		method: 'get',
+		responseType: 'blob',
+		timeout: 60000,
+	});
+}
 export function ExportTask(id: number) {
 	return request({
 		url: apiPrefix + id + '/export/',
@@ -120,11 +140,51 @@ export function ExportTask(id: number) {
 		timeout: 30000,
 	});
 }
+/** 同数据集 DARTS vs RSPS baseline 对比 */
+export function GetBaselineCompare(taskId: number) {
+	return request<{ data: BaselineCompareResponse }>({
+		url: apiPrefix + taskId + '/compare_baseline/',
+		method: 'get',
+		timeout: 15000,
+	});
+}
 // (重新)生成某条结果的架构可视化图
 export function RenderArch(resultId: number) {
 	return request({
 		url: resultPrefix + resultId + '/render_arch/',
 		method: 'post',
 		data: {},
+	});
+}
+
+/** 多任务 Pareto 前沿 (Acc↑ Params↓ FLOPs↓) */
+export function ParetoCompare(taskIds: number[]) {
+	return request({
+		url: apiPrefix + 'pareto_compare/',
+		method: 'post',
+		data: { task_ids: taskIds },
+	});
+}
+
+export function CreateExperiment(data: Record<string, unknown>) {
+	return request({
+		url: experimentPrefix,
+		method: 'post',
+		data,
+	});
+}
+
+export function BatchSubmitExperiment(groupId: number) {
+	return request({
+		url: experimentPrefix + groupId + '/batch_submit/',
+		method: 'post',
+		data: {},
+	});
+}
+
+export function GetExperimentSummary(groupId: number) {
+	return request({
+		url: experimentPrefix + groupId + '/summary/',
+		method: 'get',
 	});
 }

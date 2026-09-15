@@ -7,14 +7,29 @@
 			show-icon
 			style="margin-bottom: 16px"
 		/>
-		<div v-if="isDarts" class="preset-row">
+		<el-alert
+			v-if="alignWarnings.length"
+			:title="alignWarnings.join(' ')"
+			type="warning"
+			:closable="false"
+			show-icon
+			style="margin-bottom: 12px"
+		/>
+		<div v-if="showPresets" class="preset-row">
 			<el-radio-group v-model="preset" size="small" @change="onPresetChange">
-				<el-radio-button value="quick">快速验证(CPU)</el-radio-button>
-				<el-radio-button value="demo">中间档(CPU)</el-radio-button>
-				<el-radio-button value="paper">标准配置</el-radio-button>
+				<el-radio-button v-for="key in presetKeys" :key="key" :value="key">{{ presetLabels[key] || key }}</el-radio-button>
 			</el-radio-group>
 			<span class="preset-hint">{{ presetHint }}</span>
 		</div>
+		<el-alert
+			v-if="showPresets && preset === 'paper'"
+			type="warning"
+			:closable="false"
+			show-icon
+			style="margin-bottom: 12px"
+			title="paper 档重训说明"
+			:description="retrainScaleNote"
+		/>
 		<el-form ref="formRef" :model="form" :rules="rules" label-width="120px">
 			<template v-if="schema && Object.keys(schema).length">
 				<el-form-item v-for="(s, key) in schema" :key="key" :label="s.label || key" :prop="'params.' + key">
@@ -31,6 +46,7 @@
 						<el-option v-for="opt in s.options" :key="opt" :label="opt" :value="opt" />
 					</el-select>
 					<el-input v-else v-model="form.params[key]" />
+					<div v-if="s.helper" class="param-helper">{{ s.helper }}</div>
 				</el-form-item>
 			</template>
 			<el-empty v-else description="该算法未配置重训参数" :image-size="60" />
@@ -49,14 +65,23 @@ import { ref, reactive, computed } from 'vue';
 import { ElMessage } from 'element-plus';
 import { GetAll as GetAlgorithms } from '../algorithm/api';
 import { RetrainTask } from './api';
+import { hasPresets, normalizeCapabilities } from './capabilities';
 import {
 	applyPresetToParams,
-	DARTS_PRESET_LABELS,
-	DARTS_RETRAIN_PRESET_HINTS,
-	DARTS_RETRAIN_PRESETS,
-	inferDartsSearchPreset,
-	type DartsPreset,
+	getRetrainPresetHintsForAlgorithm,
+	getRetrainPresetsForAlgorithm,
+	getPresetLabels,
+	getRetrainScaleNote,
+	inheritRetrainFromSearch,
+	inferSearchPreset,
+	type SearchPreset,
 } from './presets';
+
+const presetKeys = computed(() => {
+	const keys = Object.keys(getRetrainPresetsForAlgorithm(algoCaps.value || undefined, algorithmCode.value, algorithmRecord.value));
+	return (keys.length ? keys : ['quick', 'demo', 'paper']) as SearchPreset[];
+});
+const presetLabels = computed(() => getPresetLabels(algorithmRecord.value || undefined, algorithmCode.value));
 
 const emit = defineEmits(['success']);
 
@@ -65,18 +90,52 @@ const submitting = ref(false);
 const formRef = ref();
 const taskId = ref<number | null>(null);
 const schema = ref<Record<string, any>>({});
-const isDarts = ref(false);
-const preset = ref<DartsPreset>('quick');
-const matchedPreset = ref<DartsPreset>('quick');
+const showPresets = ref(false);
+const algorithmCode = ref<string | undefined>();
+const algorithmRecord = ref<{ preset_catalog?: any; code?: string } | null>(null);
+const algoCaps = ref<ReturnType<typeof normalizeCapabilities> | null>(null);
+const searchParams = ref<Record<string, any>>({});
+const preset = ref<SearchPreset>('quick');
+const matchedPreset = ref<SearchPreset>('quick');
 const presetHint = computed(() => {
 	const same = preset.value === matchedPreset.value;
-	const base = DARTS_RETRAIN_PRESET_HINTS[preset.value];
-	return same ? `已按搜索档位预填「${DARTS_PRESET_LABELS[preset.value]}」, 可直接提交。${base}` : base;
+	const hints = getRetrainPresetHintsForAlgorithm(
+		algoCaps.value || undefined,
+		algorithmCode.value,
+		algorithmRecord.value || undefined,
+	);
+	const base = hints[preset.value];
+	return same ? `已按搜索档位预填「${presetLabels.value[preset.value] || preset.value}」, 可直接提交。${base || ''}` : base || '';
 });
+const retrainScaleNote = computed(() => getRetrainScaleNote(algorithmRecord.value || undefined, algorithmCode.value));
 
 const form = reactive<any>({
 	params: {} as Record<string, any>,
 });
+
+const alignWarnings = computed(() => {
+	const warnings: string[] = [];
+	const sp = searchParams.value || {};
+	const rp = form.params || {};
+	(['init_channels', 'layers'] as const).forEach((key) => {
+		const sv = sp[key];
+		const rv = rp[key];
+		if (sv == null || sv === '' || rv == null || rv === '') return;
+		const sn = Number(sv);
+		const rn = Number(rv);
+		if (Number.isNaN(sn) || Number.isNaN(rn)) return;
+		if (rn < sn) {
+			warnings.push(`重训 ${key}=${rv} 小于搜索 ${key}=${sv}, 提交将被后端拒绝。`);
+		} else if (rn > sn) {
+			warnings.push(`重训 ${key}=${rv} 大于搜索 ${key}=${sv}, paper 档放大评估属正常设计。`);
+		}
+	});
+	return warnings;
+});
+
+const syncInheritedParams = () => {
+	form.params = inheritRetrainFromSearch(searchParams.value, form.params);
+};
 
 // 数值范围校验: 依据重训参数定义动态生成, 与创建任务表单一致
 const rules = computed(() => {
@@ -105,15 +164,23 @@ const rules = computed(() => {
 const resetForm = () => {
 	taskId.value = null;
 	schema.value = {};
+	searchParams.value = {};
 	form.params = {};
-	isDarts.value = false;
+	showPresets.value = false;
+	algorithmRecord.value = null;
 	preset.value = 'quick';
 	matchedPreset.value = 'quick';
 };
 
 const onPresetChange = () => {
-	if (!isDarts.value) return;
-	applyPresetToParams(schema.value, form.params, DARTS_RETRAIN_PRESETS[preset.value]);
+	if (!showPresets.value) return;
+	const presetMap = getRetrainPresetsForAlgorithm(
+		algoCaps.value || undefined,
+		algorithmCode.value,
+		algorithmRecord.value || undefined,
+	);
+	applyPresetToParams(schema.value, form.params, presetMap[preset.value]);
+	syncInheritedParams();
 };
 
 // 打开对话框: 拉取算法的重训参数定义, 优先回填上次重训使用的参数, 否则用默认值
@@ -123,14 +190,22 @@ const open = async (row: any) => {
 	form.params = {};
 	const res: any = await GetAlgorithms();
 	const algo = (res.data || []).find((a: any) => a.id === row.algorithm);
+	algorithmCode.value = algo?.code || row.algorithm_code;
+	algorithmRecord.value = algo || null;
+	searchParams.value = row.params || {};
 	schema.value = algo?.retrain_params_schema || {};
-	isDarts.value = algo?.code === 'darts';
-	matchedPreset.value = inferDartsSearchPreset(row.params);
+	algoCaps.value = normalizeCapabilities(
+		algo?.capabilities_normalized || algo?.capabilities || row.algorithm_capabilities,
+		algorithmCode.value,
+	);
+	showPresets.value = hasPresets(algoCaps.value, algorithmCode.value);
+	matchedPreset.value = inferSearchPreset(algoCaps.value, row.params, algorithmCode.value);
 	preset.value = matchedPreset.value;
 	for (const key of Object.keys(schema.value)) {
 		form.params[key] = schema.value[key].default;
 	}
-	if (isDarts.value) onPresetChange();
+	if (showPresets.value) onPresetChange();
+	else syncInheritedParams();
 	if (row.params?.device && Object.prototype.hasOwnProperty.call(form.params, 'device')) {
 		form.params.device = row.params.device;
 	}
@@ -170,5 +245,11 @@ defineExpose({ open });
 .preset-hint {
 	color: #909399;
 	font-size: 12px;
+}
+.param-helper {
+	margin-top: 4px;
+	color: #909399;
+	font-size: 12px;
+	line-height: 1.4;
 }
 </style>

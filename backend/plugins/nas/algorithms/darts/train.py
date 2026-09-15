@@ -6,7 +6,6 @@ DARTS 搜索训练主循环(适配自 quark0/darts train_search.py)
 - 在验证集上更新架构参数alpha (Architect, Adam)
 每轮结束后通过回调上报指标, 并检查任务是否被取消
 """
-import os
 import platform
 import time
 
@@ -15,66 +14,15 @@ import torch
 import torch.backends.cudnn as cudnn
 import torch.nn as nn
 import torch.nn.functional as F
-import torch.utils
-import torchvision.datasets as dset
-import torchvision.transforms as transforms
 
-from application import settings as app_settings
+from nas.algorithms.protocol import TaskCancelled
+from nas.datasets import CIFAR_MEAN, CIFAR_STD, MNIST_MEAN, MNIST_STD, get_search_loaders
 
 from .architect import Architect
 from .genotypes import PRIMITIVES, alphas_to_genotype_dict
 from .ops import Network
 from .eval_model import measure_derived_network
-from .utils import AvgrageMeter, Cutout, accuracy
-
-# CIFAR-10 归一化均值/方差(DARTS官方使用值)
-CIFAR_MEAN = (0.49139968, 0.48215827, 0.44653124)
-CIFAR_STD = (0.24703233, 0.24348505, 0.26158768)
-# MNIST 归一化参数
-MNIST_MEAN = (0.1307,)
-MNIST_STD = (0.3081,)
-
-# 各数据集的构建方式: code -> (torchvision数据集类, 输入通道数, 训练/验证transform构建函数)
-DATASET_BUILDERS = {}
-
-
-def _build_cifar10(root, params):
-    train_transform = transforms.Compose([
-        transforms.RandomCrop(32, padding=4),
-        transforms.RandomHorizontalFlip(),
-        transforms.ToTensor(),
-        transforms.Normalize(CIFAR_MEAN, CIFAR_STD),
-    ])
-    if params.get("cutout", True):
-        train_transform.transforms.append(Cutout(params.get("cutout_length", 16)))
-    valid_transform = transforms.Compose([
-        transforms.ToTensor(),
-        transforms.Normalize(CIFAR_MEAN, CIFAR_STD),
-    ])
-    train_data = dset.CIFAR10(root=root, train=True, download=True, transform=train_transform)
-    valid_data = dset.CIFAR10(root=root, train=True, download=True, transform=valid_transform)
-    return train_data, valid_data, 3
-
-
-def _build_mnist(root, params):
-    # MNIST为灰度图, 不做随机裁剪/翻转/cutout
-    base_transform = transforms.Compose([
-        transforms.ToTensor(),
-        transforms.Normalize(MNIST_MEAN, MNIST_STD),
-    ])
-    train_data = dset.MNIST(root=root, train=True, download=True, transform=base_transform)
-    valid_data = dset.MNIST(root=root, train=True, download=True, transform=base_transform)
-    return train_data, valid_data, 1
-
-
-DATASET_BUILDERS = {
-    "cifar10": _build_cifar10,
-    "mnist": _build_mnist,
-}
-
-
-class TaskCancelled(Exception):
-    """任务被用户取消时抛出"""
+from .utils import AvgrageMeter, accuracy
 
 
 def _alpha_snapshot(model):
@@ -122,37 +70,6 @@ def _resolve_device(params):
     ):
         return torch.device("mps")
     return torch.device("cpu")
-
-
-def _get_data_loaders(dataset, params, data_root):
-    """构建数据加载器: 训练集按train_portion切分为 训练/验证(DARTS标准做法)"""
-    code = dataset.code if dataset else "cifar10"
-    builder = DATASET_BUILDERS.get(code)
-    if not builder:
-        raise ValueError(f"数据集 [{code}] 暂不支持, 可选: {list(DATASET_BUILDERS.keys())}")
-
-    # 数据目录: 优先用数据集记录中的path, 否则默认 backend/data/<code> (自动下载)
-    root = dataset.path if dataset and dataset.path else os.path.join(app_settings.BASE_DIR, "data", code)
-    os.makedirs(root, exist_ok=True)
-
-    train_data, valid_data, in_channels = builder(root, params)
-
-    num_train = len(train_data)
-    indices = list(range(num_train))
-    split = int(np.floor(params.get("train_portion", 0.5) * num_train))
-
-    batch_size = params.get("batch_size", 96)
-    train_queue = torch.utils.data.DataLoader(
-        train_data, batch_size=batch_size,
-        sampler=torch.utils.data.sampler.SubsetRandomSampler(indices[:split]),
-        pin_memory=False, num_workers=0,
-    )
-    valid_queue = torch.utils.data.DataLoader(
-        valid_data, batch_size=batch_size,
-        sampler=torch.utils.data.sampler.SubsetRandomSampler(indices[split:]),
-        pin_memory=False, num_workers=0,
-    )
-    return train_queue, valid_queue, in_channels
 
 
 def _train_one_epoch(train_queue, valid_queue, model, architect, criterion, optimizer, device, lr,
@@ -249,7 +166,7 @@ def run_search(task, params, callbacks):
     # 一阶近似开关: 默认False(二阶, DARTS论文标准); 开启后省去虚拟权重更新与隐式梯度, CPU上约提速一倍
     unrolled = not bool(params.get("first_order", False))
 
-    train_queue, valid_queue, in_channels = _get_data_loaders(task.dataset, params, None)
+    train_queue, valid_queue, in_channels = get_search_loaders(task.dataset, params)
     num_classes = task.dataset.num_classes if task.dataset else 10
     if hasattr(callbacks, "log"):
         callbacks.log(
@@ -273,6 +190,12 @@ def run_search(task, params, callbacks):
     # DARTS官方使用余弦退火学习率
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, float(epochs), eta_min=0.001)
 
+    max_batches = params.get("max_batches")
+    if max_batches is not None and max_batches != "":
+        max_batches = int(max_batches)
+    else:
+        max_batches = None
+
     best_acc, best_epoch = 0.0, 0
     for epoch in range(epochs):
         if callbacks.is_cancelled():
@@ -282,7 +205,6 @@ def run_search(task, params, callbacks):
 
         lr = scheduler.get_last_lr()[0]
         start = time.time()
-        max_batches = params.get("max_batches")
         train_loss, train_acc = _train_one_epoch(
             train_queue, valid_queue, model, architect, criterion, optimizer, device, lr,
             callbacks=callbacks, max_batches=max_batches, unrolled=unrolled,

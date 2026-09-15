@@ -8,6 +8,7 @@ NAS算法平台-任务调度与僵尸任务恢复
 """
 import logging
 import os
+import shutil
 import threading
 import time
 from datetime import timedelta
@@ -37,6 +38,62 @@ def _redis_available():
         return False
 
 
+def _resolve_celery_queue(task):
+    """任务 params 可指定 celery_queue, 用于 GPU/CPU 分队列"""
+    params = task.params or {}
+    if task.current_phase == "retrain":
+        params = {**(task.params or {}), **(task.retrain_params or {})}
+    queue = (params.get("celery_queue") or "").strip()
+    if queue:
+        return queue
+    return getattr(settings, "NAS_DEFAULT_CELERY_QUEUE", "celery")
+
+
+def _collect_device_info():
+    """探测 PyTorch 可用设备与显存, 供 Worker 状态/健康检查"""
+    info = {"installed": False}
+    try:
+        import torch
+
+        info["installed"] = True
+        info["version"] = torch.__version__
+        info["cuda_available"] = bool(torch.cuda.is_available())
+        info["mps_available"] = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
+        if torch.cuda.is_available():
+            info["device_type"] = "cuda"
+            info["device_count"] = torch.cuda.device_count()
+            info["gpu"] = torch.cuda.get_device_name(0)
+            try:
+                free, total = torch.cuda.mem_get_info(0)
+                info["gpu_memory_free_gb"] = round(free / (1024 ** 3), 2)
+                info["gpu_memory_total_gb"] = round(total / (1024 ** 3), 2)
+            except Exception:
+                pass
+        elif info["mps_available"]:
+            info["device_type"] = "mps"
+        else:
+            info["device_type"] = "cpu"
+    except Exception:
+        pass
+    return info
+
+
+def read_task_log_tail(task, lines=30):
+    """读取任务日志末尾 N 行, 失败任务排障用"""
+    path = task.log_path if task and task.log_path else None
+    if not path or not os.path.isfile(path):
+        path = get_task_log_path(task.id) if task else None
+    if not path or not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fp:
+            content = fp.read()
+        tail_lines = content.strip().splitlines()[-lines:]
+        return "\n".join(tail_lines)
+    except Exception:
+        return ""
+
+
 def dispatch_task(task):
     """
     分发任务执行, 返回执行方式 "celery" | "thread"
@@ -47,8 +104,9 @@ def dispatch_task(task):
         try:
             from nas.tasks import run_nas_task
 
+            queue = _resolve_celery_queue(task)
             # retry=False: broker异常时快速失败进入降级, 不阻塞请求
-            result = run_nas_task.apply_async(args=(task.id,), retry=False)
+            result = run_nas_task.apply_async(args=(task.id,), queue=queue, retry=False)
             from nas.models import NasTask
 
             NasTask.objects.filter(id=task.id).update(celery_task_id=result.id)
@@ -82,7 +140,10 @@ def mark_task_running(task_id, phase):
     排队中已取消时 Worker 领到消息也不会把任务救活。
     """
     from nas.models import NasTask
+    from nas.reproducibility import capture_env_snapshot
 
+    task = NasTask.objects.filter(id=task_id).select_related("algorithm", "dataset").first()
+    env_snapshot = capture_env_snapshot(task, phase) if task else {}
     return NasTask.objects.filter(id=task_id, status__in=["pending", "running"]).update(
         status="running",
         current_phase=phase,
@@ -90,6 +151,7 @@ def mark_task_running(task_id, phase):
         last_heartbeat_time=timezone.now(),
         progress=0,
         error_msg=None,
+        env_snapshot=env_snapshot,
     )
 
 
@@ -253,6 +315,7 @@ def get_worker_status():
             "info",
         )
 
+    device = _collect_device_info()
     return {
         "redis": redis_ok,
         "mode": mode,
@@ -263,7 +326,37 @@ def get_worker_status():
         "running": running,
         "hint": hint,
         "level": level,
+        "device": device,
+        "default_queue": getattr(settings, "NAS_DEFAULT_CELERY_QUEUE", "celery"),
+        "celery_worker_cmd": CELERY_WORKER_CMD,
     }
+
+
+def get_platform_health():
+    """平台健康检查: Worker/Redis/磁盘/PyTorch, 供运维页与开源演示"""
+    status = get_worker_status()
+    logs_root = os.path.join(settings.LOGS_FILE, TASK_LOG_SUBDIR)
+    os.makedirs(logs_root, exist_ok=True)
+    try:
+        usage = shutil.disk_usage(settings.BASE_DIR)
+        disk_free_gb = round(usage.free / (1024 ** 3), 2)
+    except Exception:
+        disk_free_gb = None
+
+    torch_info = _collect_device_info()
+
+    status.update({
+        "disk_free_gb": disk_free_gb,
+        "logs_dir": logs_root,
+        "pytorch": torch_info,
+        "tensorboard_root": os.path.join(logs_root, "tensorboard"),
+        "celery_worker_cmd": CELERY_WORKER_CMD,
+        "gpu_worker_cmd": (
+            f"celery -A application worker -l info --pool=solo --concurrency=1 "
+            f"-Q {getattr(settings, 'NAS_GPU_CELERY_QUEUE', 'nas_gpu')}"
+        ),
+    })
+    return status
 
 
 def recover_zombie_tasks():

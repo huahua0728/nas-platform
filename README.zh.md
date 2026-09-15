@@ -1,85 +1,31 @@
-# Django-Vue3-Admin
+# 🧬 NAS 神经架构搜索平台
 
-[![img](https://img.shields.io/badge/license-MIT-blue.svg)](https://gitee.com/liqianglog/django-vue-admin/blob/master/LICENSE)  [![img](https://img.shields.io/badge/python-%3E=3.7.x-green.svg)](https://python.org/)  [![PyPI - Django Version badge](https://img.shields.io/badge/django%20versions-3.2-blue)](https://docs.djangoproject.com/zh-hans/3.2/) [![img](https://img.shields.io/badge/node-%3E%3D%2020.0.0-brightgreen)](https://nodejs.org/zh-cn/) [![img](https://gitee.com/liqianglog/django-vue-admin/badge/star.svg?theme=dark)](https://gitee.com/liqianglog/django-vue-admin)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![python](https://img.shields.io/badge/python-%3E%3D3.11-green.svg)](https://python.org/) [![node](https://img.shields.io/badge/node-%3E%3D20.0-brightgreen)](web/.nvmrc)
 
-[预 览](https://demo.dvadmin.com) | [官网文档](https://www.django-vue-admin.com) | [群聊](https://qm.qq.com/cgi-bin/qm/qr?k=fOdnHhC8DJlRHGYSnyhoB8P5rgogA6Vs&jump_from=webapi) | [社区](https://bbs.django-vue-admin.com) | [插件市场](https://bbs.django-vue-admin.com/plugMarket.html) | [Github](https://github.com/liqianglog/django-vue-admin)
+**可视化 NAS 实验工作台**：Web 界面选择算法与数据集、提交 DARTS 搜索、实时查看训练曲线与架构演化、重训评估与多任务对比。
 
+> 管理底座：[django-vue3-admin](https://gitee.com/huge-dream/django-vue3-admin)（RBAC / 菜单 / 用户），NAS 核心代码边界见 [`backend/plugins/nas/`](backend/plugins/nas/README.md)。
 
+[English Quick Start](docs/en/quickstart.md) · [接入新算法](docs/add-algorithm.md) · [贡献指南](CONTRIBUTING.md) · [路线图](docs/ROADMAP.md) · [Good First Issues](docs/GOOD_FIRST_ISSUES.md)
 
-💡 **「关于」**
+---
 
-我们是一群热爱代码的青年，在这个炙热的时代下，我们希望静下心来通过Code带来一点我们的色彩和颜色。
+## 📸 演示流程（截图/GIF 占位）
 
-因为热爱，所以拥抱未来!
+> 欢迎 PR 补充真实 GIF，规范见 [docs/screenshots/README.md](docs/screenshots/README.md)
 
+| 创建任务 | 曲线实时更新 | 架构演化 | 重训对比 |
+|:---:|:---:|:---:|:---:|
+| ![创建任务](docs/screenshots/01-create-task.gif) | ![曲线](docs/screenshots/02-live-curves.gif) | ![演化](docs/screenshots/03-arch-evolution.gif) | ![对比](docs/screenshots/04-retrain-compare.gif) |
+| 选择 DARTS + MNIST + 快速验证 | 详情页轮询指标 | Alpha 热力图 / 离散 cell | 重训测试集精度为主结论 |
 
-## 平台简介
+*（占位图：提交 GIF 后自动显示；可先 `make demo` 本地体验演示任务）*
 
-💡 [django-vue3-admin](https://gitee.com/huge-dream/django-vue3-admin.git) 是一套全部开源的快速开发平台，毫无保留给个人免费使用、团体授权使用。
-    django-vue3-admin 基于RBAC模型的权限控制的一整套基础开发平台，权限粒度达到列级别，前后端分离，后端采用django + django-rest-framework，前端采用基于 vue3 + CompositionAPI + typescript + vite + element plus
-
-
-
-
-* 🧑‍🤝‍🧑前端采用 Vue3+TS+pinia+fastcrud(感谢[vue-next-admin](https://lyt-top.gitee.io/vue-next-admin-doc-preview/))
-* 👭后端采用 Python 语言 Django 框架以及强大的 [Django REST Framework](https://pypi.org/project/djangorestframework)。
-* 👫权限认证使用[Django REST Framework SimpleJWT](https://pypi.org/project/djangorestframework-simplejwt)，支持多终端认证系统。
-* 👬支持加载动态权限菜单，多方式轻松权限控制。
-* 👬全新的列权限管控，粒度细化到每一列。
-* 💏特别鸣谢：[vue-next-admin](https://lyt-top.gitee.io/vue-next-admin-doc-preview/)。
-* 💡特别感谢[jetbrains](https://www.jetbrains.com/) 为本开源项目提供免费的 IntelliJ IDEA 授权。
-
-#### 🏭 环境支持
-
-| Edge      | Firefox      | Chrome      | Safari      |
-| --------- | ------------ | ----------- | ----------- |
-| Edge ≥ 79 | Firefox ≥ 78 | Chrome ≥ 64 | Safari ≥ 12 |
-
-> 由于 Vue3 不再支持 IE11，故而 ElementPlus 也不支持 IE11 及之前版本。
-
-
-
-## 在线体验
-
-👩‍👧‍👦演示地址：[https://demo.dvadmin.com](https://demo.dvadmin.com)
-
-- 账号：superadmin
-
-- 密码：admin123456
-
-👩‍👦‍👦文档地址：[DVAdmin官网](https://www.django-vue-admin.com)
-
-
-
-## 交流
-
-- 交流社区：[戳我](https://bbs.django-vue-admin.com)👩‍👦‍👦
-- 插件市场：[戳我](https://bbs.django-vue-admin.com/plugMarket.html)👩‍👦‍👦
--  django-vue-admin交流01群(已满)：812482043 [点击链接加入群聊](https://qm.qq.com/cgi-bin/qm/qr?k=aJVwjDvH-Es4MPJQuoO32N0SucK22TE5&jump_from=webapi)
--  django-vue-admin交流02群(已满)：687252418  [点击链接加入群聊](https://qm.qq.com/cgi-bin/qm/qr?k=4jJN4IjWGfxJ8YJXbb_gTsuWjR34WLdc&jump_from=webapi)
-- django-vue-admin交流03群(已满)：442108213  [点击链接加入群聊](http://qm.qq.com/cgi-bin/qm/qr?_wv=1027&k=wsm5oSz3K8dElBYUDtLTcQSEPhINFkl8&authKey=M6sbER0z59ZakgBr5erFeZyFZU15CI52bErNZa%2FxSvvGIuVAbY0N5866v89hm%2FK4&noverify=0&group_code=442108213)
-- django-vue-admin交流04群：442108213  [点击链接加入群聊](http://qm.qq.com/cgi-bin/qm/qr?_wv=1027&k=wsm5oSz3K8dElBYUDtLTcQSEPhINFkl8&authKey=M6sbER0z59ZakgBr5erFeZyFZU15CI52bErNZa%2FxSvvGIuVAbY0N5866v89hm%2FK4&noverify=0&group_code=442108213)
-
-
-
-## 给框架点赞
-
-<div style="display: flex; gap: 10px;">
- <img src='https://django-vue-admin.com/alipay.jpg' width='200'>
- <img src='https://django-vue-admin.com/wechat.jpg' width='200'>
-</div>
-
-
-## 源码地址
-
-gitee地址(主推)：[https://gitee.com/huge-dream/django-vue3-admin](https://gitee.com/huge-dream/django-vue3-admin)👩‍👦‍👦
-
-github地址：[https://github.com/huge-dream/django-vue3-admin](https://github.com/huge-dream/django-vue3-admin)👩‍👦‍👦
-
+---
 
 ## 🧬 NAS 神经架构搜索平台
 
-本仓库在 django-vue3-admin 之上扩展了一套**开箱即用的神经架构搜索（NAS）实验平台**。研究者通过 Web 界面即可选择搜索算法与数据集、配置超参数、提交搜索任务，并在线查看训练曲线与搜索得到的网络结构，无需手写训练脚本。
+本仓库在 django-vue3-admin 之上扩展**开箱即用的 NAS 实验平台**。研究者通过 Web 界面提交搜索任务、查看训练曲线与架构，无需手写训练脚本。
 
 ### ✨ 核心能力
 
@@ -97,28 +43,38 @@ github地址：[https://github.com/huge-dream/django-vue3-admin](https://github.
 
 - **DARTS**（Differentiable Architecture Search）：目前唯一可跑通的算法。面向图像分类，支持二阶 / 一阶近似，可导出 cell 结构与架构图；搜索完成后可按该结构从头重训，用测试集评估。
 
-### 🏃 NAS 快速开始
+### 🏃 快速开始
 
 ```bash
-# 1. 启动后端（详见下方「后端」章节）
-cd backend
-pip3 install -r requirements.txt   # 已包含 torch / torchvision
-python3 manage.py migrate
-python3 manage.py init
+# 一键命令（见 Makefile）
+cp .env.example .env                    # Docker 用户
+cd backend && cp conf/env.example.py conf/env.py
+make install && make migrate && make init && make demo
 
-# 2. 启动 Celery Worker（用于异步训练）
-celery -A application worker -l info --pool=solo --concurrency=1
-
-# 3. 启动前端（详见下方「前端」章节）
-cd ../web && yarn install && yarn dev
+make dev-backend    # 终端 1 :8000
+make dev-worker     # 终端 2（Redis 可用时，须 solo 池）
+make dev-web        # 终端 3 前端
 ```
 
-登录后进入左侧 **「NAS 平台」** 菜单：数据集 MNIST / CIFAR-10 与算法 DARTS 应已预置。在「任务管理」创建任务，默认「快速验证(CPU)」可在数分钟内看到曲线；要看架构权重分开请用「中间档(CPU)」；需要接近论文规模时再切换「标准配置」。提交后须有 Celery Worker 领取任务（只开 Redis 不开 Worker 会一直排队）。详情页可看日志、曲线与架构图，「结果对比」请以重训测试集精度为主结论。侧边栏「日志管理 → 操作日志」可回看提交/取消等操作。
+登录 **superadmin / admin123456** → 左侧 **「NAS 平台」**。MNIST、CIFAR-10 与 DARTS 已预置；`make demo` 会导入一条带曲线的演示任务。
 
-> 💡 仅有 CPU 时：跑通流程用快速验证 + MNIST；看演化用中间档（15 epoch / 每轮 32 batch）。标准配置（50 epoch / 16 通道等）在 CPU 上会非常慢；CUDA GPU 可显著加速。
+| 预设 | 用途 |
+|------|------|
+| 快速验证(CPU) | 数分钟跑通流程 |
+| 中间档(CPU) | 观察架构权重分化 |
+| 标准配置 | 接近论文规模（建议 GPU） |
 
+> Redis 已开时必须启动 Worker，否则任务一直排队。Worker 命令：`celery -A application worker -l info --pool=solo --concurrency=1`
 
-## 内置功能
+**Docker**：`make docker-up` → `make docker-init`（详见下方 docker-compose 章节）。Celery 容器已配置 solo 池。
+
+---
+
+## 管理底座（django-vue3-admin）
+
+本仓库复用 dvadmin 作为 **Web 管理壳**（用户/角色/菜单/操作日志等），NAS 业务集中在 `backend/plugins/nas/` 与 `web/src/views/nas/`。License 说明见 [docs/LICENSE-NOTES.md](docs/LICENSE-NOTES.md)。
+
+## 内置功能（管理底座）
 
 1.  👨‍⚕️菜单管理：配置系统菜单，操作权限，按钮权限标识、后端接口权限等。
 2.  🧑‍⚕️部门管理：配置系统组织机构（公司、部门、角色）。
@@ -220,8 +176,8 @@ yarn build
 ### docker-compose 运行
 
 ~~~shell
-# 先安装docker-compose (自行百度安装),执行此命令等待安装，如有使用celery插件请打开docker-compose.yml中celery 部分注释
-docker-compose up -d
+cp .env.example .env   # 修改 MYSQL_PASSWORD / REDIS_PASSWORD
+docker compose up -d --build
 # 初始化后端数据(第一次执行即可)
 docker exec -ti dvadmin3-django bash
 python manage.py makemigrations 

@@ -1,23 +1,27 @@
 # -*- coding: utf-8 -*-
 """
-NAS算法调度: 按算法标识(code)分发到对应算法实现
-新增算法时在此注册, 每个算法需实现 run(task_id) 入口
+NAS算法调度: 按 NasAlgorithm.entry 分发到对应 runner
+新增算法: 实现 runner.py 并在 DB 写入 entry(或开发期加入 ALGORITHM_MODULES)
 """
-from django.db import close_old_connections
+import importlib
+import logging
 
+from django.db import close_old_connections
+from django.utils import timezone
+
+from nas.algorithms.capabilities import algorithm_supports_phase
+from nas.algorithms.registry import load_runner_module, resolve_runner_module
+from nas.errors import humanize_error_msg
 from nas.models import NasTask
 
-# 算法标识 -> 算法运行模块(延迟导入, 避免启动时加载torch)
-ALGORITHM_MODULES = {
-    "darts": "nas.algorithms.darts.runner",
-}
+logger = logging.getLogger(__name__)
 
 
 def execute(task_id):
     """
     任务执行总入口(在后台线程/Celery中调用)
     1. 刷新数据库连接(子线程连接可能失效)
-    2. 按算法code找到对应模块并执行 run(task_id)
+    2. 按 algorithm.entry 找到 runner 并按 current_phase 分发
     """
     close_old_connections()
     try:
@@ -28,18 +32,53 @@ def execute(task_id):
     if task.status == "cancelled":
         return
 
-    module_path = ALGORITHM_MODULES.get(task.algorithm.code)
+    module_path = resolve_runner_module(task.algorithm)
     if not module_path:
         NasTask.objects.filter(id=task_id).update(
-            status="failed", error_msg=f"算法 [{task.algorithm.code}] 尚未实现"
+            status="failed", error_msg=f"算法 [{task.algorithm.code}] 未配置入口(entry)"
         )
         return
 
-    import importlib
+    module = load_runner_module(task.algorithm)
+    if module is None:
+        NasTask.objects.filter(id=task_id).update(
+            status="failed", error_msg=f"算法 [{task.algorithm.code}] 模块加载失败: {module_path}"
+        )
+        return
 
-    module = importlib.import_module(module_path)
-    # 按当前阶段分发: search=架构搜索 retrain=重训评估
-    if task.current_phase == "retrain":
-        module.run_retrain(task_id)
+    phase = task.current_phase or "search"
+    if phase == "retrain":
+        if not algorithm_supports_phase(task.algorithm, "retrain"):
+            NasTask.objects.filter(id=task_id).update(
+                status="failed", error_msg=f"算法 [{task.algorithm.code}] 不支持重训评估阶段"
+            )
+            return
+        if not hasattr(module, "run_retrain"):
+            NasTask.objects.filter(id=task_id).update(
+                status="failed", error_msg=f"算法 [{task.algorithm.code}] 未实现 run_retrain(task_id)"
+            )
+            return
+        try:
+            module.run_retrain(task_id)
+        except Exception as exc:
+            logger.exception("NAS retrain 未捕获异常 task_id=%s", task_id)
+            NasTask.objects.filter(id=task_id).update(
+                status="failed",
+                error_msg=humanize_error_msg(str(exc)),
+                finished_time=timezone.now(),
+            )
     else:
-        module.run(task_id)
+        if not hasattr(module, "run"):
+            NasTask.objects.filter(id=task_id).update(
+                status="failed", error_msg=f"算法 [{task.algorithm.code}] 未实现 run(task_id)"
+            )
+            return
+        try:
+            module.run(task_id)
+        except Exception as exc:
+            logger.exception("NAS search 未捕获异常 task_id=%s", task_id)
+            NasTask.objects.filter(id=task_id).update(
+                status="failed",
+                error_msg=humanize_error_msg(str(exc)),
+                finished_time=timezone.now(),
+            )

@@ -73,20 +73,21 @@ function createService() {
 					case 400:
 						// Local.clear();
 						// Session.clear();
-						errorCreate(`${dataAxios.msg}: ${response.config.url}`);
+						console.error('[API 400]', response.config.url, dataAxios.msg);
+						errorCreate(dataAxios.msg);
 						// window.location.reload();
 						break;
 					case 401:
 						// Local.clear();
 						Session.clear();
 						dataAxios.msg = '登录认证失败，请重新登录';
+						console.error('[API 401]', response.config.url);
 						ElMessageBox.alert(dataAxios.msg, '提示', {
 							confirmButtonText: 'OK',
 							callback: (action: Action) => {
 								// window.location.reload();
 							},
 						});
-						errorCreate(`${dataAxios.msg}: ${response.config.url}`);
 						break;
 					case 2000:
 						// @ts-ignore
@@ -96,11 +97,13 @@ function createService() {
 						}
 						return dataAxios;
 					case 4000:
-						errorCreate(`${dataAxios.msg}: ${response.config.url}`);
+						console.error('[API 4000]', response.config.url, dataAxios.msg);
+						errorCreate(dataAxios.msg);
 						break;
 					default:
 						// 不是正确的 code
-						errorCreate(`${dataAxios.msg}: ${response.config.url}`);
+						console.error(`[API ${code}]`, response.config.url, dataAxios.msg);
+						errorCreate(dataAxios.msg);
 						break;
 				}
 				return Promise.reject(dataAxios);
@@ -130,7 +133,8 @@ function createService() {
 					error.message = '拒绝访问';
 					break;
 				case 404:
-					error.message = `请求地址出错: ${error.response.config.url}`;
+					console.error('[HTTP 404]', error.response.config.url);
+					error.message = '请求地址出错';
 					break;
 				case 408:
 					error.message = '请求超时';

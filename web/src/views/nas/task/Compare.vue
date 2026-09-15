@@ -60,18 +60,46 @@
 				</el-table-column>
 			</el-table>
 
+			<template v-if="paretoPoints.length >= 2">
+				<el-divider content-position="left">Pareto 前沿 (绿色=非支配解, 主结论用重训 test acc)</el-divider>
+				<p class="hint">横轴为 Params 或 FLOPs(越小越好), 纵轴为准确率(越大越好)。未重训任务使用搜索 val acc。</p>
+				<div class="pareto-grid">
+					<div ref="paretoParamsRef" class="pareto-chart" />
+					<div ref="paretoFlopsRef" class="pareto-chart" />
+				</div>
+			</template>
+
 			<!-- 曲线叠加对比: 按阶段过滤, 避免搜索/重训 epoch 叠在同一条轴上 -->
 			<div class="chart-toolbar">
 				<span class="hint">曲线阶段</span>
-				<el-radio-group v-model="chartPhase" size="small" @change="renderCharts">
+				<el-radio-group v-model="chartPhase" size="small" @change="onChartPhaseChange">
 					<el-radio-button value="search">架构搜索</el-radio-button>
 					<el-radio-button value="retrain">重训评估</el-radio-button>
 				</el-radio-group>
 			</div>
+			<el-alert
+				v-if="rspsSearchHint"
+				type="info"
+				:closable="false"
+				show-icon
+				class="rsps-hint"
+				:title="rspsSearchHint"
+			/>
 			<el-divider content-position="left">{{ chartPhaseTitle }} · 验证准确率</el-divider>
 			<div ref="accChartRef" style="height: 320px"></div>
 			<el-divider content-position="left">{{ chartPhaseTitle }} · 验证损失</el-divider>
 			<div ref="lossChartRef" style="height: 320px"></div>
+
+			<template v-if="chartPhase === 'search' && sampleCompareRows.length">
+				<el-divider content-position="left">采样架构对比 (RSPS 等)</el-divider>
+				<p class="hint">各任务采样步验证精度; 点击柱子查看 genotype(详情页有更完整交互)。</p>
+				<div class="sample-grid">
+					<div v-for="row in sampleCompareRows" :key="row.id" class="sample-card">
+						<div class="arch-title">{{ row.task_name }}</div>
+						<div :ref="(el) => setSampleChartRef(row.id, el)" class="sample-chart" />
+					</div>
+				</div>
+			</template>
 
 			<!-- 架构图并排 -->
 			<el-divider content-position="left">架构图对比</el-divider>
@@ -99,8 +127,17 @@ import * as echarts from 'echarts';
 import { ElMessage } from 'element-plus';
 import { getBaseURL } from '/@/utils/baseUrl';
 import { GetList, GetMetrics, GetResult } from './api';
+import { getTaskCapabilities, hasFeature } from './capabilities';
+import { computeParetoFrontier, toParetoScatterSeries } from './pareto';
+import { extractSamplePoints } from './sampleMetrics';
+import type { NasMetric, NasResult, NasTask } from './types';
 
 const HIGHER_BETTER = new Set(['best_acc', 'eval_best_acc']);
+
+type CompareRow = NasTask & {
+	metrics: NasMetric[];
+	result: NasResult | null;
+};
 
 const visible = ref(false);
 const loading = ref(false);
@@ -108,13 +145,54 @@ const compared = ref(false);
 const chartPhase = ref<'search' | 'retrain'>('search');
 const taskOptions = ref<any[]>([]);
 const selectedIds = ref<number[]>([]);
-const rows = ref<any[]>([]);
+const rows = ref<CompareRow[]>([]);
 const accChartRef = ref();
 const lossChartRef = ref();
-let accChart: any = null;
-let lossChart: any = null;
+const paretoParamsRef = ref();
+const paretoFlopsRef = ref();
+const sampleChartRefs = new Map<number, HTMLElement>();
+const sampleCharts = new Map<number, echarts.ECharts>();
+let accChart: echarts.ECharts | null = null;
+let lossChart: echarts.ECharts | null = null;
+let paretoParamsChart: echarts.ECharts | null = null;
+let paretoFlopsChart: echarts.ECharts | null = null;
+
+const paretoPoints = computed(() =>
+	rows.value
+		.filter((r) => r.result && (r.result.eval_best_acc != null || r.result.best_acc != null))
+		.map((r) => ({
+			id: r.id,
+			task_name: r.task_name,
+			eval_best_acc: r.result?.eval_best_acc,
+			best_acc: r.result?.best_acc,
+			params_m: r.result?.params_m,
+			flops_m: r.result?.flops_m,
+		})),
+);
 
 const chartPhaseTitle = computed(() => (chartPhase.value === 'retrain' ? '重训评估(测试集)' : '架构搜索(超网验证)'));
+
+const hasRspsSearchRows = computed(() =>
+	rows.value.some((r) => hasFeature(getTaskCapabilities(r), 'sample_metrics', r.algorithm_code)),
+);
+
+const rspsSearchHint = computed(() => {
+	if (chartPhase.value !== 'search' || !hasRspsSearchRows.value) return '';
+	return 'RSPS 等采样搜索: 预热步含 train/val, 采样步仅 val; 横轴为搜索 step, 非严格 epoch。';
+});
+
+const sampleCompareRows = computed(() =>
+	rows.value.filter(
+		(r) =>
+			hasFeature(getTaskCapabilities(r), 'sample_metrics', r.algorithm_code) &&
+			extractSamplePoints(r.metrics, r.result).length > 0,
+	),
+);
+
+const setSampleChartRef = (id: number, el: unknown) => {
+	if (el instanceof HTMLElement) sampleChartRefs.set(id, el);
+	else sampleChartRefs.delete(id);
+};
 
 // 下拉选项文案: 任务名(算法/数据集)
 const optionLabel = (t: any) => `${t.task_name} (${t.algorithm_name}/${t.dataset_name})`;
@@ -132,18 +210,25 @@ const isBest = (row: any, key: string) => {
 	return row.result[key] === best;
 };
 
-const phaseMetrics = (row: any) =>
-	(row.metrics || []).filter((m: any) => (m.phase || 'search') === chartPhase.value);
+const phaseMetrics = (row: CompareRow) =>
+	(row.metrics || []).filter((m) => (m.phase || 'search') === chartPhase.value);
+
+const metricPhaseLabel = (m: NasMetric) => {
+	const phase = m.extra?.phase;
+	if (phase === 'warmup') return '预热';
+	if (phase === 'sample') return `采样#${m.extra?.sample_idx ?? ''}`;
+	return '';
+};
 
 // 拉取单个任务的指标与结果, 组装成一行对比数据
-const fetchOne = async (id: number) => {
-	const taskInfo: any = taskOptions.value.find((t) => t.id === id) || {};
-	const [metricRes, resultRes]: any = await Promise.all([GetMetrics(id), GetResult(id)]);
+const fetchOne = async (id: number): Promise<CompareRow> => {
+	const taskInfo = taskOptions.value.find((t) => t.id === id) || {};
+	const [metricRes, resultRes] = await Promise.all([GetMetrics(id), GetResult(id)]);
 	return {
-		...taskInfo,
+		...(taskInfo as NasTask),
 		id,
-		metrics: metricRes.data || [],
-		result: (resultRes.data || [])[0] || null,
+		metrics: (metricRes.data || []) as NasMetric[],
+		result: ((resultRes.data || [])[0] || null) as NasResult | null,
 	};
 };
 
@@ -158,6 +243,8 @@ const doCompare = async () => {
 		compared.value = true;
 		await nextTick();
 		renderCharts();
+		renderSampleCharts();
+		renderParetoCharts();
 	} catch (e) {
 		ElMessage.error('加载对比数据失败');
 	} finally {
@@ -165,30 +252,113 @@ const doCompare = async () => {
 	}
 };
 
-// 叠加曲线: 每个任务一条线, x轴为epoch数值轴(兼容各任务轮次不同)
+const xAxisName = computed(() =>
+	chartPhase.value === 'search' && hasRspsSearchRows.value ? 'step' : 'epoch',
+);
+
+// 叠加曲线: 每个任务一条线, x轴为 step/epoch 数值轴(兼容各任务轮次不同)
 const renderCharts = () => {
 	if (!accChartRef.value || !lossChartRef.value) return;
 	if (!accChart) accChart = echarts.init(accChartRef.value);
 	if (!lossChart) lossChart = echarts.init(lossChartRef.value);
 	const names = rows.value.map((r) => r.task_name);
-	// eslint-disable-next-line no-unused-vars
-	const buildOption = (title: string, yName: string, pick: (m: any) => any) => ({
+	const buildOption = (title: string, yName: string, pick: (m: NasMetric) => number | null | undefined) => ({
 		title: { text: title, textStyle: { fontSize: 14 } },
-		tooltip: { trigger: 'axis' },
+		tooltip: {
+			trigger: 'axis',
+			formatter(params: any) {
+				const p = Array.isArray(params) ? params[0] : params;
+				const row = rows.value.find((r) => r.task_name === p.seriesName);
+				const metric = phaseMetrics(row!).find((m) => m.epoch === p.value[0]);
+				const tag = metric ? metricPhaseLabel(metric) : '';
+				return `${p.seriesName}<br/>${xAxisName.value} ${p.value[0]}${tag ? ` (${tag})` : ''}<br/>${yName}: ${p.value[1] ?? '-'}`;
+			},
+		},
 		legend: { data: names },
 		grid: { left: 50, right: 20, top: 50, bottom: 30 },
-		xAxis: { type: 'value', name: 'epoch', minInterval: 1 },
+		xAxis: { type: 'value', name: xAxisName.value, minInterval: 1 },
 		yAxis: { type: 'value', name: yName },
 		series: rows.value.map((r) => ({
 			name: r.task_name,
 			type: 'line',
 			smooth: true,
-			showSymbol: false,
-			data: phaseMetrics(r).map((m: any) => [m.epoch, pick(m)]),
+			showSymbol: chartPhase.value === 'search' && hasRspsSearchRows.value,
+			data: phaseMetrics(r).map((m) => [m.epoch, pick(m)]),
 		})),
 	});
 	accChart.setOption(buildOption(chartPhaseTitle.value + ' · 验证准确率', 'acc(%)', (m) => m.val_acc), { notMerge: true });
 	lossChart.setOption(buildOption(chartPhaseTitle.value + ' · 验证损失', 'loss', (m) => m.val_loss), { notMerge: true });
+};
+
+const onChartPhaseChange = async () => {
+	await nextTick();
+	renderCharts();
+	renderSampleCharts();
+};
+
+const buildParetoOption = (title: string, xName: string, xKey: 'params_m' | 'flops_m', seriesData: any[]) => ({
+	title: { text: title, textStyle: { fontSize: 14 } },
+	tooltip: {
+		trigger: 'item',
+		formatter: (p: any) => `${p.data.name}<br/>${xName}: ${p.value[0]}<br/>acc: ${p.value[1]}%`,
+	},
+	grid: { left: 50, right: 20, top: 50, bottom: 40 },
+	xAxis: { type: 'value', name: xName },
+	yAxis: { type: 'value', name: 'acc(%)' },
+	series: [{ type: 'scatter', data: seriesData }],
+});
+
+const renderParetoCharts = () => {
+	if (paretoPoints.value.length < 2) return;
+	const { paretoIds } = computeParetoFrontier(paretoPoints.value);
+	if (paretoParamsRef.value) {
+		if (!paretoParamsChart) paretoParamsChart = echarts.init(paretoParamsRef.value);
+		const data = toParetoScatterSeries(paretoPoints.value, paretoIds, 'params_m');
+		if (data.length) {
+			paretoParamsChart.setOption(
+				buildParetoOption('Acc vs Params (Pareto)', 'Params(M)', 'params_m', data),
+				{ notMerge: true },
+			);
+		}
+	}
+	if (paretoFlopsRef.value) {
+		if (!paretoFlopsChart) paretoFlopsChart = echarts.init(paretoFlopsRef.value);
+		const data = toParetoScatterSeries(paretoPoints.value, paretoIds, 'flops_m');
+		if (data.length) {
+			paretoFlopsChart.setOption(
+				buildParetoOption('Acc vs FLOPs (Pareto)', 'FLOPs(M)', 'flops_m', data),
+				{ notMerge: true },
+			);
+		}
+	}
+};
+
+const renderSampleCharts = () => {
+	sampleCharts.forEach((c) => c.dispose());
+	sampleCharts.clear();
+	sampleCompareRows.value.forEach((row) => {
+		const el = sampleChartRefs.get(row.id);
+		if (!el) return;
+		const points = extractSamplePoints(row.metrics, row.result);
+		if (!points.length) return;
+		const chart = echarts.init(el);
+		sampleCharts.set(row.id, chart);
+		chart.setOption({
+			tooltip: { trigger: 'axis' },
+			grid: { left: 40, right: 10, top: 20, bottom: 30 },
+			xAxis: { type: 'category', data: points.map((p) => `#${p.sample}`) },
+			yAxis: { type: 'value', name: 'val%' },
+			series: [
+				{
+					type: 'bar',
+					data: points.map((p) => ({
+						value: p.val_acc,
+						itemStyle: p.is_best ? { color: '#67c23a' } : undefined,
+					})),
+				},
+			],
+		});
+	});
 };
 
 // 打开抽屉: 载入全部任务作选项, 可传入预选任务id
@@ -219,6 +389,10 @@ const cleanup = () => {
 onBeforeUnmount(() => {
 	accChart?.dispose();
 	lossChart?.dispose();
+	paretoParamsChart?.dispose();
+	paretoFlopsChart?.dispose();
+	sampleCharts.forEach((c) => c.dispose());
+	sampleCharts.clear();
 });
 
 defineExpose({ open });
@@ -270,5 +444,35 @@ defineExpose({ open });
 	margin-bottom: 8px;
 	font-weight: bold;
 	text-align: center;
+}
+.rsps-hint {
+	margin: 8px 0;
+}
+.sample-grid {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+	margin-bottom: 8px;
+}
+.sample-card {
+	flex: 1 1 320px;
+	min-width: 280px;
+	padding: 12px;
+	border: 1px solid #ebeef5;
+	border-radius: 6px;
+}
+.sample-chart {
+	height: 220px;
+}
+.pareto-grid {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+	margin-bottom: 12px;
+}
+.pareto-chart {
+	flex: 1 1 360px;
+	height: 300px;
+	min-width: 320px;
 }
 </style>

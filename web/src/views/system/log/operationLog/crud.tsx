@@ -3,6 +3,8 @@ import { dict, UserPageQuery, AddReq, DelReq, EditReq, CrudExpose, CreateCrudOpt
 
 const ACTION_LABELS: Record<string, string> = {
 	task_create: '创建任务',
+	task_update: '更新任务',
+	task_delete: '删除任务',
 	task_submit: '提交搜索',
 	task_retrain: '提交重训',
 	task_cancel: '取消任务',
@@ -36,13 +38,13 @@ function formatParams(row: any) {
 }
 
 function formatSummary(row: any) {
-	return row.summary_text || row.summary || row.request_msg || row.request_path || '-';
+	const text = row.summary_text || row.summary || row.request_msg;
+	if (text && !String(text).includes('/api/')) return text;
+	return row.action_type_label || ACTION_LABELS[row.action_type] || '-';
 }
 
 function formatActionType(row: any) {
-	const code = row.action_type;
-	if (code) return ACTION_LABELS[code] || code;
-	return row.action_type_label || '-';
+	return row.action_type_label || ACTION_LABELS[row.action_type] || row.action_type || '-';
 }
 
 export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProps): CreateCrudOptionsRet {

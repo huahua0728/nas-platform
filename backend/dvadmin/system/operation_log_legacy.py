@@ -6,6 +6,8 @@ import re
 
 ACTION_LABELS = {
     "task_create": "创建任务",
+    "task_update": "更新任务",
+    "task_delete": "删除任务",
     "task_submit": "提交搜索",
     "task_retrain": "提交重训",
     "task_cancel": "取消任务",
@@ -70,6 +72,12 @@ def infer_path_meta(path):
 
 def action_type_label(action_type):
     return ACTION_LABELS.get(action_type, action_type or "系统操作")
+
+
+def _is_api_path_summary(summary):
+    """历史兜底摘要形如「NAS任务 /api/nas/task/1/」, 需重新推断"""
+    text = (summary or "").strip()
+    return bool(text) and "/api/" in text
 
 
 def infer_error_msg(log):
@@ -146,20 +154,24 @@ def build_biz_context(log, task=None, phase=None, task_id=None):
 
 
 def infer_summary(log, task=None, action_type=None, task_id=None):
-    if getattr(log, "summary", None):
-        return log.summary
+    existing = getattr(log, "summary", None)
+    if existing and not _is_api_path_summary(existing):
+        return existing
     if getattr(log, "request_msg", None):
         return log.request_msg
 
     action_type = action_type or getattr(log, "action_type", None) or infer_path_meta(getattr(log, "request_path", None))[0]
     _, inferred_task_id, _ = infer_path_meta(getattr(log, "request_path", None))
     task_id = task_id or inferred_task_id or (task.id if task else None)
-    modular = getattr(log, "request_modular", None) or "系统"
 
     if task is not None:
         name = task.task_name
         if action_type == "task_create":
             return f"创建任务「{name}」"
+        if action_type == "task_update":
+            return f"更新任务「{name}」"
+        if action_type == "task_delete":
+            return f"删除任务「{name}」"
         if action_type == "task_submit":
             return f"提交架构搜索「{name}」"
         if action_type == "task_retrain":
@@ -175,20 +187,33 @@ def infer_summary(log, task=None, action_type=None, task_id=None):
         body = _parse_body(getattr(log, "request_body", None))
         task_name = body.get("task_name")
         return f"创建任务「{task_name}」" if task_name else "创建 NAS 任务"
+    if action_type == "task_update":
+        body = _parse_body(getattr(log, "request_body", None))
+        task_name = body.get("task_name")
+        if task_name:
+            return f"更新任务「{task_name}」"
+        if task_id:
+            return f"更新任务 #{task_id}"
+        return "更新 NAS 任务"
+    if action_type == "task_delete":
+        if task_id:
+            return f"删除任务 #{task_id}"
+        return "删除 NAS 任务"
     if action_type == "task_recover":
         return "恢复僵尸任务"
     if action_type == "login":
         return "用户登录"
     if action_type == "token":
         return "获取访问令牌"
+    if action_type == "algorithm_manage":
+        return "算法配置变更"
+    if action_type == "dataset_manage":
+        return "数据集配置变更"
     if task_id and action_type in ("task_submit", "task_retrain", "task_cancel", "task_export"):
         label = action_type_label(action_type)
         return f"{label} #{task_id}"
 
-    path = getattr(log, "request_path", None) or ""
-    if path:
-        return f"{modular} {path}"
-    return modular
+    return action_type_label(action_type)
 
 
 def infer_action_type(log):

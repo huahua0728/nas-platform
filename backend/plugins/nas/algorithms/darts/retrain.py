@@ -7,80 +7,24 @@ DARTS 重训评估阶段(适配自 quark0/darts cnn/train.py)
 - 损失: 主损失 + 0.4*辅助损失; 优化: SGD + 余弦退火; 正则: DropPath随深度线性增长
 """
 import os
+import tempfile
 import time
 
 import torch
 import torch.backends.cudnn as cudnn
 import torch.nn as nn
-import torch.utils
-import torchvision.datasets as dset
-import torchvision.transforms as transforms
 from django.conf import settings
 
-from application import settings as app_settings
+from nas.algorithms.protocol import TaskCancelled
+from nas.datasets import get_eval_loaders
 
 from .eval_model import NetworkCNN
 from .genotypes import dict_to_genotype
-from .train import CIFAR_MEAN, CIFAR_STD, MNIST_MEAN, MNIST_STD, TaskCancelled, _resolve_device
-from .utils import AvgrageMeter, Cutout, accuracy, count_flops_m, count_parameters_m
+from .train import _resolve_device
+from .utils import AvgrageMeter, accuracy, count_flops_m, count_parameters_m
 
 # 辅助损失权重, DARTS论文标准值
 AUXILIARY_WEIGHT = 0.4
-
-
-def _build_cifar10_eval(root, params):
-    train_transform = transforms.Compose([
-        transforms.RandomCrop(32, padding=4),
-        transforms.RandomHorizontalFlip(),
-        transforms.ToTensor(),
-        transforms.Normalize(CIFAR_MEAN, CIFAR_STD),
-    ])
-    if params.get("cutout", True):
-        train_transform.transforms.append(Cutout(16))
-    valid_transform = transforms.Compose([
-        transforms.ToTensor(),
-        transforms.Normalize(CIFAR_MEAN, CIFAR_STD),
-    ])
-    train_data = dset.CIFAR10(root=root, train=True, download=True, transform=train_transform)
-    valid_data = dset.CIFAR10(root=root, train=False, download=True, transform=valid_transform)
-    return train_data, valid_data, 3
-
-
-def _build_mnist_eval(root, params):
-    base_transform = transforms.Compose([
-        transforms.ToTensor(),
-        transforms.Normalize(MNIST_MEAN, MNIST_STD),
-    ])
-    train_data = dset.MNIST(root=root, train=True, download=True, transform=base_transform)
-    valid_data = dset.MNIST(root=root, train=False, download=True, transform=base_transform)
-    return train_data, valid_data, 1
-
-
-EVAL_DATASET_BUILDERS = {
-    "cifar10": _build_cifar10_eval,
-    "mnist": _build_mnist_eval,
-}
-
-
-def _get_eval_loaders(dataset, params):
-    """全量训练集 + 测试集验证(区别于搜索期的半量切分)"""
-    code = dataset.code if dataset else "cifar10"
-    builder = EVAL_DATASET_BUILDERS.get(code)
-    if not builder:
-        raise ValueError(f"数据集 [{code}] 暂不支持, 可选: {list(EVAL_DATASET_BUILDERS.keys())}")
-
-    root = dataset.path if dataset and dataset.path else os.path.join(app_settings.BASE_DIR, "data", code)
-    os.makedirs(root, exist_ok=True)
-    train_data, valid_data, in_channels = builder(root, params)
-
-    batch_size = params.get("batch_size", 96)
-    train_queue = torch.utils.data.DataLoader(
-        train_data, batch_size=batch_size, shuffle=True, pin_memory=False, num_workers=0,
-    )
-    valid_queue = torch.utils.data.DataLoader(
-        valid_data, batch_size=batch_size, shuffle=False, pin_memory=False, num_workers=0,
-    )
-    return train_queue, valid_queue, in_channels
 
 
 def _train_one_epoch(train_queue, model, criterion, optimizer, device, aux_weight,
@@ -159,7 +103,7 @@ def run_retrain(task, params, callbacks, genotype_dict):
     drop_path_prob = float(params.get("drop_path_prob", 0.2))
     auxiliary = bool(params.get("auxiliary", True))
 
-    train_queue, valid_queue, in_channels = _get_eval_loaders(task.dataset, params)
+    train_queue, valid_queue, in_channels = get_eval_loaders(task.dataset, params)
     num_classes = task.dataset.num_classes if task.dataset else 10
     in_size = task.dataset.image_size if task.dataset else 32
     if hasattr(callbacks, "log"):
@@ -207,8 +151,17 @@ def run_retrain(task, params, callbacks, genotype_dict):
             best_epoch = epoch + 1
             # 最优权重即时落盘(media/nas/models/), 供前端下载复用
             model_rel = f"nas/models/task_{task.id}.pth"
-            os.makedirs(os.path.join(settings.MEDIA_ROOT, "nas", "models"), exist_ok=True)
-            torch.save(model.state_dict(), os.path.join(settings.MEDIA_ROOT, model_rel))
+            model_dir = os.path.join(settings.MEDIA_ROOT, "nas", "models")
+            os.makedirs(model_dir, exist_ok=True)
+            final_path = os.path.join(settings.MEDIA_ROOT, model_rel)
+            fd, tmp_path = tempfile.mkstemp(dir=model_dir, suffix=".pth")
+            os.close(fd)
+            try:
+                torch.save(model.state_dict(), tmp_path)
+                os.replace(tmp_path, final_path)
+            finally:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
 
         callbacks.on_epoch(epoch + 1, {
             "train_loss": round(train_loss, 4),
@@ -227,10 +180,21 @@ def run_retrain(task, params, callbacks, genotype_dict):
         flops_m = round(count_flops_m(model, (in_channels, in_size, in_size)), 2)
     except Exception:
         params_m, flops_m = None, None
+
+    onnx_rel = None
+    if params.get("export_onnx") and model_rel:
+        from .onnx_export import export_darts_onnx
+
+        onnx_rel = f"nas/models/task_{task.id}.onnx"
+        onnx_abs = os.path.join(settings.MEDIA_ROOT, onnx_rel)
+        if not export_darts_onnx(model, onnx_abs, in_channels=in_channels, image_size=in_size):
+            onnx_rel = None
+
     return {
         "best_acc": round(best_acc, 2),
         "best_epoch": best_epoch,
         "params_m": params_m,
         "flops_m": flops_m,
         "model_rel_path": model_rel,
+        "onnx_rel_path": onnx_rel,
     }

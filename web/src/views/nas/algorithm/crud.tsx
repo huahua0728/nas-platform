@@ -1,7 +1,28 @@
 import * as api from './api';
 import { dict, compute, UserPageQuery, AddReq, DelReq, EditReq, CreateCrudOptionsProps, CreateCrudOptionsRet } from '@fast-crud/fast-crud';
+import { ElMessageBox } from 'element-plus';
 import ParamsPreview from './components/ParamsPreview.vue';
 import SchemaEditor from './components/SchemaEditor.vue';
+
+function normalizeAlgorithmCode(code: string) {
+	return (code || '').trim().toLowerCase().replace(/-/g, '_');
+}
+
+function defaultEntry(code: string) {
+	const normalized = normalizeAlgorithmCode(code);
+	return normalized ? `nas.algorithms.${normalized}.runner` : '';
+}
+
+function showScaffoldGuide(meta: any) {
+	if (!meta) return;
+	const steps: string[] = meta.next_steps || [];
+	const body = steps.length ? steps.map((s, i) => `${i + 1}. ${s}`).join('\n') : 'runner 脚手架已就绪, 请编辑实现训练逻辑。';
+	return ElMessageBox.alert(body, '算法创建成功', {
+		type: 'success',
+		confirmButtonText: '知道了',
+		customClass: 'nas-scaffold-guide',
+	});
+}
 
 export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProps): CreateCrudOptionsRet {
 	const pageRequest = async (query: UserPageQuery) => {
@@ -15,18 +36,45 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 		return await api.DelObj(row.id);
 	};
 	const addRequest = async ({ form }: AddReq) => {
-		return await api.AddObj(form);
+		const payload = { ...form };
+		if (!payload.entry && payload.code) {
+			payload.entry = defaultEntry(payload.code);
+		}
+		const res: any = await api.AddObj(payload);
+		await showScaffoldGuide(res?.data?.scaffold_meta);
+		return res;
 	};
 
 	return {
 		crudOptions: {
 			request: { pageRequest, addRequest, editRequest, delRequest },
+			table: {
+				remove: {
+					confirmTitle: '确认删除',
+					confirmFn: async ({ row }: any) => {
+						const name = row?.name || row?.code || '该算法';
+						await ElMessageBox.confirm(`确定删除算法「${name}」吗？删除后不可恢复。`, '确认删除', {
+							type: 'warning',
+							confirmButtonText: '确认',
+							cancelButtonText: '取消',
+						});
+					},
+				},
+			},
 			form: {
 				wrapper: { is: 'el-drawer', title: '算法配置', size: '900px' },
 				// 收窄标签宽度, 内容整体左移
 				labelWidth: '80px',
 			},
-			rowHandle: { fixed: 'right', width: 160 },
+			rowHandle: {
+				fixed: 'right',
+				width: 220,
+				buttons: {
+					view: { type: 'text' },
+					edit: { type: 'text' },
+					remove: { type: 'text' },
+				},
+			},
 			columns: {
 				_index: {
 					title: '序号',
@@ -51,10 +99,33 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				},
 				code: {
 					title: '算法标识',
-					search: { show: true, component: { props: { clearable: true }, placeholder: '输入标识模糊搜索' } },
+					search: {
+						show: true,
+						component: {
+							props: { clearable: true, disabled: false },
+							placeholder: '输入标识模糊搜索',
+						},
+					},
 					column: { minWidth: 100 },
 					form: {
 						rules: [{ required: true, message: '算法标识必填' }],
+						helper: compute(({ mode }: any) =>
+							mode === 'add'
+								? '算法唯一标识符，仅允许使用小写字母/数字/下划线，创建后无法修改'
+								: '',
+						),
+						component: {
+							props: compute(({ form, mode }: any) => ({
+								placeholder: mode === 'add' ? '如 darts、rsps' : '',
+								clearable: mode === 'add' || mode === 'search',
+								disabled: mode === 'edit' || mode === 'view',
+								onInput: (val: string) => {
+									if (mode === 'add') {
+										form.entry = defaultEntry(val);
+									}
+								},
+							})),
+						},
 					},
 				},
 				category: {
@@ -79,6 +150,21 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 					type: 'input',
 					column: { minWidth: 220, showOverflowTooltip: true },
 					form: { col: { span: 24 } },
+				},
+				entry: {
+					title: '运行入口',
+					column: { minWidth: 200, showOverflowTooltip: true },
+					form: {
+						col: { span: 24 },
+						show: compute(({ mode }: any) => mode !== 'add'),
+						helper: 'Python 模块路径, 如 nas.algorithms.darts.runner，用户需手动添加算法具体实现',
+						rules: [{ required: true, message: '运行入口必填' }],
+						component: {
+							props: compute(({ mode }: any) => ({
+								disabled: mode !== 'add',
+							})),
+						},
+					},
 				},
 				params_schema: {
 					title: '参数定义',

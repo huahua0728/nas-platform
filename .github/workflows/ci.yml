@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main, develop]
+  pull_request:
+    branches: [master, main, develop]
+
+jobs:
+  backend-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+      - name: Copy env
+        run: cp conf/env.example.py conf/env.py
+      - name: Migrate
+        run: python manage.py migrate --noinput
+      - name: NAS unit tests
+        run: python manage.py test nas --verbosity=1
+      - name: NAS API smoke (health / pareto / experiment)
+        run: python manage.py test nas.tests.ParetoAnalysisTest nas.tests.NasApiActionTest nas.tests.ExperimentGroupTest --verbosity=1
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: yarn
+          cache-dependency-path: web/yarn.lock
+      - name: Install & build
+        run: |
+          yarn install --frozen-lockfile || yarn install
+          yarn build

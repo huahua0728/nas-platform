@@ -4,6 +4,7 @@ NAS算法平台-任务参数与兼容性校验
 依据算法 params_schema 对提交参数做类型/范围/取值校验, 并校验算法-数据集兼容性。
 校验在任务创建(序列化器)与提交执行(视图)两处调用, 保证前后端一致、防止绕过。
 """
+import os
 
 
 def _to_number(value):
@@ -62,15 +63,111 @@ def validate_params(params_schema, params):
     return errors
 
 
+def _is_imagefolder_dataset(dataset):
+    code = (getattr(dataset, "code", None) or "").strip()
+    return code == "imagefolder" or code.startswith("imagefolder_")
+
+
+def validate_dataset_ready(dataset):
+    """
+    校验数据集是否可用于训练。
+    ImageFolder 类数据集必须配置有效 path 且含 train/ 子目录。
+    返回错误信息字符串; 为空表示通过。
+    """
+    if not dataset:
+        return ""
+    if not _is_imagefolder_dataset(dataset):
+        return ""
+    root = (getattr(dataset, "path", None) or "").strip()
+    if not root:
+        return f"数据集[{getattr(dataset, 'name', dataset.code)}]为 ImageFolder 格式, 必须配置数据路径"
+    if not os.path.isdir(root):
+        return f"数据集路径不存在: {root}"
+    train_dir = os.path.join(root, "train")
+    if not os.path.isdir(train_dir):
+        return f"ImageFolder 数据集缺少 train/ 子目录: {train_dir}"
+    try:
+        entries = os.listdir(train_dir)
+    except OSError as exc:
+        return f"无法读取数据集 train/ 目录: {exc}"
+    class_dirs = [name for name in entries if os.path.isdir(os.path.join(train_dir, name))]
+    if not class_dirs:
+        return f"ImageFolder train/ 下未发现类别子目录: {train_dir}"
+    return ""
+
+
 def validate_compatibility(algorithm, dataset):
     """
-    校验算法与数据集是否匹配, 返回错误信息(为空表示通过)。
-    算法 supported_task_types 为空表示不限制; 否则数据集任务类型必须在其中。
+    算法与数据集兼容性校验: 数据集 task_type 须在算法 supported_task_types 内。
+    supported_task_types 为空表示不限制。
     """
+    if not algorithm or not dataset:
+        return ""
     supported = getattr(algorithm, "supported_task_types", None) or []
     if not supported:
         return ""
-    if dataset.task_type not in supported:
-        names = "/".join(supported)
-        return f"算法[{algorithm.name}]仅支持任务类型为[{names}]的数据集, 当前数据集[{dataset.name}]为[{dataset.task_type}]"
-    return ""
+    task_type = getattr(dataset, "task_type", None)
+    if not task_type:
+        return ""
+    if task_type in supported:
+        return ""
+    algo_name = getattr(algorithm, "name", None) or getattr(algorithm, "code", "算法")
+    ds_name = getattr(dataset, "name", None) or getattr(dataset, "code", "数据集")
+    supported_text = ", ".join(str(item) for item in supported)
+    return (
+        f"算法[{algo_name}]不支持数据集[{ds_name}]的任务类型「{task_type}」"
+        f"(支持: {supported_text})"
+    )
+
+
+RETRAIN_ALIGN_KEYS = ("init_channels", "layers")
+
+
+def validate_retrain_alignment(search_params, retrain_params):
+    """
+    重训网络规模校验:
+    - 允许重训侧 init_channels/layers 大于等于搜索侧(paper 档放大评估属正常设计)
+    - 仅当任一项小于搜索期时拒绝, 避免误配更小网络导致评估无效
+    返回错误信息列表; 为空表示通过。
+    """
+    search_params = search_params or {}
+    retrain_params = retrain_params or {}
+    errors = []
+    labels = {"init_channels": "初始通道数", "layers": "网络层数"}
+    for key in RETRAIN_ALIGN_KEYS:
+        sv = search_params.get(key)
+        rv = retrain_params.get(key)
+        if sv is None or sv == "" or rv is None or rv == "":
+            continue
+        if int(rv) < int(sv):
+            label = labels.get(key, key)
+            errors.append(
+                f"重训参数[{label}]={rv} 小于搜索参数[{label}]={sv}, "
+                f"派生架构按搜索规模构建, 重训规模不应缩小"
+            )
+    return errors
+
+
+def inherit_retrain_from_search(search_params, retrain_params):
+    """将搜索期的 init_channels/layers 写入重训参数(未显式提交时)"""
+    merged = dict(retrain_params or {})
+    search_params = search_params or {}
+    for key in RETRAIN_ALIGN_KEYS:
+        if search_params.get(key) not in (None, "") and merged.get(key) in (None, ""):
+            merged[key] = search_params[key]
+    return merged
+
+
+def resolve_search_total_epochs(algorithm, params):
+    """根据算法 capabilities 从搜索参数解析总步数(用于进度条与 NasTask.total_epochs)"""
+    from nas.algorithms.capabilities import resolve_search_total_steps
+
+    return resolve_search_total_steps(algorithm, params)
+
+
+def resolve_phase_total_epochs(task):
+    """任务当前阶段的总步数(列表/详情进度展示)"""
+    if getattr(task, "current_phase", None) == "retrain":
+        return int((task.retrain_params or {}).get("epochs") or task.total_epochs or 0)
+    computed = resolve_search_total_epochs(getattr(task, "algorithm", None), task.params or {})
+    return computed or int(task.total_epochs or 0)

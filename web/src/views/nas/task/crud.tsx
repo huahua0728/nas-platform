@@ -1,6 +1,15 @@
 import * as api from './api';
-import { dict, compute, UserPageQuery, DelReq, CreateCrudOptionsProps, CreateCrudOptionsRet } from '@fast-crud/fast-crud';
+import { GetAll as GetAlgorithms } from '../algorithm/api';
+import {
+	dict,
+	compute,
+	UserPageQuery,
+	DelReq,
+	CreateCrudOptionsProps,
+	CreateCrudOptionsRet,
+} from '@fast-crud/fast-crud';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { taskSupportsRetrain } from './capabilities';
 
 // 任务状态字典
 export const statusDict = [
@@ -48,6 +57,12 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 						type: 'success',
 						//@ts-ignore
 						click: () => context!.openCompare(),
+					},
+					experiment: {
+						text: '实验组',
+						type: 'warning',
+						//@ts-ignore
+						click: () => context!.openExperiment(),
 					},
 					refresh: {
 						text: '刷新',
@@ -99,14 +114,17 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 						type: 'text',
 						tooltip: {
 							placement: 'top',
-							content: '取消排队或运行中的任务; 排队中会从队列撤回, 不会开始训练',
+							content:
+								'取消排队或运行中的任务; 排队中会从队列撤回。运行中任务无法立即中断 GPU 计算, 将在下一检查点(约数 batch)停止。',
 						},
 						show: compute((ctx: any) => ['pending', 'running'].includes(ctx.row.status)),
 						//@ts-ignore
 						click: async (ctx: any) => {
 							const queued = ctx.row.status === 'pending';
 							await ElMessageBox.confirm(
-								queued ? '确定取消提交吗? 任务将从队列撤回, 不会开始训练。' : '确定要取消该任务吗? 运行中的训练将尽快停止。',
+								queued
+									? '确定取消提交吗? 任务将从队列撤回, 不会开始训练。'
+									: '确定要取消该任务吗? 运行中的训练无法立即中断, 将在下一检查点停止(通常数秒内)。',
 								'提示',
 								{ type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' },
 							);
@@ -119,40 +137,41 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 						text: '重训',
 						type: 'text',
 						tooltip: { placement: 'top', content: '按搜索出的架构重训; 默认跟搜索同一档, 可改' },
-						// 已有搜索结果(架构)且非运行中时可发起重训
-						show: compute((ctx: any) => !!ctx.row.has_genotype && !['pending', 'running'].includes(ctx.row.status)),
+						show: compute(
+							(ctx: any) => taskSupportsRetrain(ctx.row) && !['pending', 'running'].includes(ctx.row.status),
+						),
 						//@ts-ignore
 						click: (ctx: any) => {
 							context!.openRetrain(ctx.row);
 						},
 					},
-				custom: {
-					text: '详情',
-					type: 'text',
-					tooltip: { placement: 'top', content: '查看训练详情与结果' },
-					//@ts-ignore
-					click: (ctx: any) => {
-						context!.openDetail(ctx.row);
+					detail: {
+						text: '详情',
+						type: 'text',
+						tooltip: { placement: 'top', content: '查看训练详情与结果' },
+						//@ts-ignore
+						click: (ctx: any) => {
+							context!.openDetail(ctx.row);
+						},
 					},
-				},
-				logs: {
-					text: '日志',
-					type: 'text',
-					tooltip: { placement: 'top', content: '实时查看训练日志' },
-					//@ts-ignore
-					click: (ctx: any) => {
-						context!.openLog(ctx.row);
+					logs: {
+						text: '日志',
+						type: 'text',
+						tooltip: { placement: 'top', content: '实时查看训练日志' },
+						//@ts-ignore
+						click: (ctx: any) => {
+							context!.openLog(ctx.row);
+						},
 					},
-				},
-				compare: {
-					text: '对比',
-					type: 'text',
-					tooltip: { placement: 'top', content: '以该任务为基准, 打开多任务结果对比' },
-					//@ts-ignore
-					click: (ctx: any) => {
-						context!.openCompare([ctx.row.id]);
+					compare: {
+						text: '对比',
+						type: 'text',
+						tooltip: { placement: 'top', content: '以该任务为基准, 打开多任务结果对比' },
+						//@ts-ignore
+						click: (ctx: any) => {
+							context!.openCompare([ctx.row.id]);
+						},
 					},
-				},
 				},
 			},
 			columns: {
@@ -177,10 +196,29 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 					column: { minWidth: 150 },
 					form: { show: false },
 				},
-				algorithm_name: {
+				algorithm_code: {
 					title: '算法',
+					search: { show: true },
+					type: 'dict-select',
+					dict: dict({
+						getData: async () => {
+							const res: any = await GetAlgorithms();
+							return (res.data || []).filter((a: any) => a.status !== false);
+						},
+						value: 'code',
+						label: 'name',
+					}),
+					column: {
+						minWidth: 160,
+						align: 'center',
+						formatter: (context) => context.row.algorithm_name || context.row.algorithm_code || '-',
+					},
+					form: { show: false },
+				},
+				algorithm_name: {
+					title: '算法名称',
 					type: 'text',
-					column: { minWidth: 100, align: 'center' },
+					column: { show: false },
 					form: { show: false },
 				},
 				dataset_name: {
@@ -256,7 +294,7 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 				creator_name: {
 					title: '创建人',
 					type: 'text',
-					column: { minWidth: 90, align: 'center' },
+					column: { minWidth: 100, align: 'center' },
 					form: { show: false },
 				},
 				create_datetime: {
