@@ -1,0 +1,26 @@
+{
+  "algorithm": "mnasnet",
+  "dataset": "cifar10",
+  "task_name": "MnasNet-CIFAR-10",
+  "search_params": {
+    "warmup_epochs": 3,
+    "controller_steps": 28,
+    "init_channels": 10,
+    "layers": 6,
+    "batch_size": 64,
+    "train_batches_per_step": 6,
+    "max_batches": 16,
+    "valid_max_batches": 8,
+    "learning_rate": 0.025,
+    "controller_lr": 0.00035,
+    "params_penalty": 0.5,
+    "flops_penalty": 0.5,
+    "target_params_m": 1.0,
+    "target_flops_m": 50.0,
+    "device": "auto",
+    "seed": 42,
+    "num_workers": 0,
+    "tensorboard": true,
+    "celery_queue": ""
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "epochs": 50,
+  "init_channels": 10,
+  "layers": 6,
+  "batch_size": 64,
+  "learning_rate": 0.025,
+  "weight_decay": 0.0003,
+  "drop_path_prob": 0.2,
+  "auxiliary": true,
+  "cutout": true,
+  "device": "auto",
+  "max_batches": 34,
+  "seed": 42,
+  "tensorboard": true,
+  "num_workers": 0,
+  "celery_queue": ""
+}
