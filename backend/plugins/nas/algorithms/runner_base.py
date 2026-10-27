@@ -74,6 +74,23 @@ def mark_cancelled(task_id, task_logger, log_label="任务"):
     logger.info("NAS task %s cancelled", task_id)
 
 
+def handle_task_cancelled(task_id, task_logger, log_label="任务"):
+    """
+    训练循环因 TaskCancelled 退出: 用户取消标 cancelled;
+    若平台已将任务标 failed(如孤儿任务恢复), 保留 failed 与 error_msg。
+    """
+    status = NasTask.objects.filter(id=task_id).values_list("status", flat=True).first()
+    if status in ("failed", "success"):
+        task_logger.info(
+            "========== %s已停止(平台状态:%s), 训练循环退出 ==========",
+            log_label,
+            "成功" if status == "success" else "失败",
+        )
+        logger.info("NAS task %s training loop stopped (already %s)", task_id, status)
+        return
+    mark_cancelled(task_id, task_logger, log_label=log_label)
+
+
 def mark_success(task_id):
     NasTask.objects.filter(id=task_id).update(
         status="success", progress=100, finished_time=timezone.now(),

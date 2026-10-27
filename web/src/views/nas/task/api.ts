@@ -99,7 +99,15 @@ export function GetLogs(id: number, offset: number) {
 		params: { offset },
 	});
 }
-// 活动任务计数(排队中+运行中), 供列表自动刷新判断
+// 活动任务计数与 id 列表(排队中+运行中), 供列表按行增量更新
+export function GetDashboardSummary() {
+	return request({
+		url: apiPrefix + 'dashboard/',
+		method: 'get',
+		timeout: 15000,
+	});
+}
+
 export function GetActiveCount() {
 	return request({
 		url: apiPrefix + 'active/',
@@ -157,7 +165,7 @@ export function RenderArch(resultId: number) {
 	});
 }
 
-/** 多任务 Pareto 前沿 (Acc↑ Params↓ FLOPs↓) */
+/** 多任务 Pareto 前沿 (最小化 100/acc, params, flops) */
 export function ParetoCompare(taskIds: number[]) {
 	return request({
 		url: apiPrefix + 'pareto_compare/',

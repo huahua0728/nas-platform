@@ -38,6 +38,8 @@ def _train_one_epoch(train_queue, model, criterion, optimizer, device, aux_weigh
             break
         if callbacks and step % 5 == 0 and callbacks.is_cancelled():
             raise TaskCancelled("任务已被取消")
+        if callbacks and step % 5 == 0 and hasattr(callbacks, "heartbeat"):
+            callbacks.heartbeat()
         input = input.to(device)
         target = target.to(device)
 
@@ -58,7 +60,7 @@ def _train_one_epoch(train_queue, model, criterion, optimizer, device, aux_weigh
     return objs.avg, top1.avg
 
 
-def _infer(valid_queue, model, criterion, device, max_batches=None):
+def _infer(valid_queue, model, criterion, device, max_batches=None, callbacks=None):
     objs = AvgrageMeter()
     top1 = AvgrageMeter()
     model.eval()
@@ -67,6 +69,8 @@ def _infer(valid_queue, model, criterion, device, max_batches=None):
         for step, (input, target) in enumerate(valid_queue):
             if max_batches and step >= max_batches:
                 break
+            if callbacks is not None and step % 5 == 0 and hasattr(callbacks, "heartbeat"):
+                callbacks.heartbeat()
             input = input.to(device)
             target = target.to(device)
             logits, _ = model(input)
@@ -143,7 +147,9 @@ def run_retrain(task, params, callbacks, genotype_dict):
             train_queue, model, criterion, optimizer, device, AUXILIARY_WEIGHT,
             callbacks=callbacks, max_batches=max_batches,
         )
-        valid_loss, valid_acc = _infer(valid_queue, model, criterion, device, max_batches=max_batches)
+        valid_loss, valid_acc = _infer(
+            valid_queue, model, criterion, device, max_batches=max_batches, callbacks=callbacks,
+        )
         scheduler.step()
 
         if valid_acc > best_acc:

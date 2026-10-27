@@ -4,11 +4,9 @@ BACKEND_DIR := backend
 # 优先使用 backend/venv（在 backend 目录内相对路径为 venv/bin/...）
 ifeq ($(wildcard $(BACKEND_DIR)/venv/bin/python),)
   PYTHON := python3
-  CELERY := celery
   PIP := pip3
 else
   PYTHON := venv/bin/python
-  CELERY := venv/bin/celery
   PIP := venv/bin/pip
 endif
 
@@ -44,7 +42,7 @@ dev-backend:
 	cd $(BACKEND_DIR) && $(PYTHON) manage.py runserver 0.0.0.0:8000
 
 dev-worker:
-	cd $(BACKEND_DIR) && $(CELERY) -A application worker -l info --pool=solo --concurrency=1
+	cd $(BACKEND_DIR) && $(PYTHON) -m celery -A application worker -l info --pool=solo --concurrency=1
 
 dev-web:
 	cd web && yarn dev

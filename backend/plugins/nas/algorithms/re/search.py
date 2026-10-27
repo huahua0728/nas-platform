@@ -111,7 +111,7 @@ def run_search(task, params, callbacks):
         )
         probe = sample_random_genotype(steps=model._steps, multiplier=model._multiplier, rng=rng)
         valid_loss, valid_acc = _infer_genotype(
-            valid_queue, model, probe, criterion, device, max_batches=valid_max_batches,
+            valid_queue, model, probe, criterion, device, max_batches=valid_max_batches, callbacks=callbacks,
         )
         scheduler.step()
         epoch_cursor += 1
@@ -148,7 +148,7 @@ def run_search(task, params, callbacks):
         genotype = sample_random_genotype(steps=model._steps, multiplier=model._multiplier, rng=rng)
         start = time.time()
         valid_loss, val_acc = _infer_genotype(
-            valid_queue, model, genotype, criterion, device, max_batches=valid_max_batches,
+            valid_queue, model, genotype, criterion, device, max_batches=valid_max_batches, callbacks=callbacks,
         )
         epoch_cursor += 1
         population.append({"genotype": genotype, "val_acc": val_acc})
@@ -194,7 +194,7 @@ def run_search(task, params, callbacks):
         child = mutate_genotype(parent, rng, steps=model._steps, multiplier=model._multiplier)
         start = time.time()
         valid_loss, val_acc = _infer_genotype(
-            valid_queue, model, child, criterion, device, max_batches=valid_max_batches,
+            valid_queue, model, child, criterion, device, max_batches=valid_max_batches, callbacks=callbacks,
         )
         population.append({"genotype": child, "val_acc": val_acc})
         epoch_cursor += 1

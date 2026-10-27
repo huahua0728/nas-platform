@@ -8,7 +8,7 @@
 		<el-card v-if="selectedPoint" shadow="never" class="genotype-card">
 			<template #header>
 				<div class="genotype-head">
-					<span>采样 #{{ selectedPoint.sample }} · val acc {{ selectedPoint.val_acc }}%</span>
+					<span>采样 #{{ selectedPoint.sample }} · 验证准确率 {{ selectedPoint.val_acc }}%</span>
 					<el-tag v-if="selectedPoint.is_best" type="success" size="small">当前最优</el-tag>
 				</div>
 			</template>
@@ -89,9 +89,9 @@ const renderChart = () => {
 					return `step ${pt.step}<br/>${labelForPoint(pt)}: ${pt.val_acc}%${tag}<br/>点击查看 genotype`;
 				},
 			},
-			grid: { left: 50, right: 20, top: 50, bottom: 40 },
-			xAxis: { type: 'category', name: axisName, data: labels },
-			yAxis: { type: 'value', name: 'val acc(%)' },
+			grid: { left: 50, right: 48, top: 50, bottom: 40, containLabel: true },
+			xAxis: { type: 'category', name: axisName, nameLocation: 'end', nameGap: 8, data: labels },
+			yAxis: { type: 'value', name: '验证准确率(%)' },
 			series: [
 				{
 					name: '验证准确率',
@@ -108,11 +108,8 @@ const renderChart = () => {
 						},
 					})),
 					barMaxWidth: 48,
-					label: {
-						show: true,
-						position: 'top',
-						formatter: (p: any) => `${p.value}%`,
-					},
+					// 采样点多时不显示柱顶百分比, 避免标签重叠; 精确值见 tooltip / 下方 genotype 卡片
+					label: { show: false },
 				},
 			],
 		},

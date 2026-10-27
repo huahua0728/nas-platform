@@ -223,7 +223,7 @@ const submit = async () => {
 		await RetrainTask(taskId.value, { ...form.params });
 		ElMessage.success('重训任务已提交执行');
 		visible.value = false;
-		emit('success');
+		emit('success', taskId.value ?? undefined);
 	} catch (e) {
 		// 后端参数校验等失败, 错误已由请求拦截器统一提示
 	} finally {

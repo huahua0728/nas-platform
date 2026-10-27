@@ -3,6 +3,8 @@ import { dict, compute, UserPageQuery, AddReq, DelReq, EditReq, CreateCrudOption
 import { ElMessageBox } from 'element-plus';
 import ParamsPreview from './components/ParamsPreview.vue';
 import SchemaEditor from './components/SchemaEditor.vue';
+import { formatDefaultParamsSummary, formatSchemaSummary } from './paramDisplay';
+import { truncateCellColumn } from '../shared/tableTruncateColumn';
 
 function normalizeAlgorithmCode(code: string) {
 	return (code || '').trim().toLowerCase().replace(/-/g, '_');
@@ -26,7 +28,12 @@ function showScaffoldGuide(meta: any) {
 
 export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProps): CreateCrudOptionsRet {
 	const pageRequest = async (query: UserPageQuery) => {
-		return await api.GetList(query);
+		const params = { ...query } as Record<string, any>;
+		if (params.keyword) {
+			params.search = params.keyword;
+			delete params.keyword;
+		}
+		return await api.GetList(params);
 	};
 	const editRequest = async ({ form, row }: EditReq) => {
 		form.id = row.id;
@@ -48,6 +55,9 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 	return {
 		crudOptions: {
 			request: { pageRequest, addRequest, editRequest, delRequest },
+			search: {
+				show: false,
+			},
 			table: {
 				remove: {
 					confirmTitle: '确认删除',
@@ -93,19 +103,13 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				},
 				name: {
 					title: '算法名称',
-					search: { show: true, component: { props: { clearable: true }, placeholder: '输入名称模糊搜索' } },
+					search: { show: false },
 					column: { minWidth: 120 },
 					form: { rules: [{ required: true, message: '算法名称必填' }] },
 				},
 				code: {
 					title: '算法标识',
-					search: {
-						show: true,
-						component: {
-							props: { clearable: true, disabled: false },
-							placeholder: '输入标识模糊搜索',
-						},
-					},
+					search: { show: false },
 					column: { minWidth: 100 },
 					form: {
 						rules: [{ required: true, message: '算法标识必填' }],
@@ -130,7 +134,7 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				},
 				category: {
 					title: '类别',
-					search: { show: true },
+					search: { show: false },
 					type: 'dict-select',
 					dict: dict({
 						data: [
@@ -138,6 +142,7 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 							{ value: 'evolutionary', label: '进化搜索', color: 'success' },
 							{ value: 'one_shot', label: '一次性/超网', color: 'warning' },
 							{ value: 'reinforcement', label: '强化学习', color: 'danger' },
+							{ value: 'rl', label: '强化学习', color: 'danger' },
 							{ value: 'other', label: '其他', color: 'info' },
 						],
 					}),
@@ -157,7 +162,6 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 					form: {
 						col: { span: 24 },
 						show: compute(({ mode }: any) => mode !== 'add'),
-						helper: 'Python 模块路径, 如 nas.algorithms.darts.runner，用户需手动添加算法具体实现',
 						rules: [{ required: true, message: '运行入口必填' }],
 						component: {
 							props: compute(({ mode }: any) => ({
@@ -169,18 +173,11 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				params_schema: {
 					title: '参数定义',
 					type: 'textarea',
-					column: {
-						minWidth: 180,
-						showOverflowTooltip: true,
-						// 列表只显示中文标签摘要, 悬浮看全部, 编辑抽屉里维护完整JSON
-						formatter: (context) => {
-							const schema = context.row.params_schema || {};
-							const labels = Object.values(schema)
-								.map((v: any) => v?.label)
-								.filter(Boolean);
-							return labels.length ? `${labels.join('、')} (共${labels.length}项)` : '-';
-						},
-					},
+					column: truncateCellColumn({
+						width: 150,
+						lines: 1,
+						getText: (row) => formatSchemaSummary(row.params_schema),
+					}),
 					// 参数定义可视化编辑: 增删参数并设置标签/类型/默认值
 					form: {
 						col: { span: 24 },
@@ -203,17 +200,11 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				retrain_params_schema: {
 					title: '重训参数定义',
 					type: 'textarea',
-					column: {
-						minWidth: 180,
-						showOverflowTooltip: true,
-						formatter: (context) => {
-							const schema = context.row.retrain_params_schema || {};
-							const labels = Object.values(schema)
-								.map((v: any) => v?.label)
-								.filter(Boolean);
-							return labels.length ? `${labels.join('、')} (共${labels.length}项)` : '-';
-						},
-					},
+					column: truncateCellColumn({
+						width: 150,
+						lines: 1,
+						getText: (row) => formatSchemaSummary(row.retrain_params_schema),
+					}),
 					form: {
 						col: { span: 24 },
 						helper: '重训评估阶段的参数(轮次/通道/设备等), 与搜索参数分开维护',
@@ -222,17 +213,11 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				},
 				default_params: {
 					title: '默认参数',
-					column: {
-						minWidth: 200,
-						showOverflowTooltip: true,
-						// 用参数定义的中文标签配对默认值展示
-						formatter: (context) => {
-							const schema = context.row.params_schema || {};
-							const params = context.row.default_params || {};
-							const pairs = Object.entries(params).map(([k, v]) => `${(schema as any)[k]?.label || k}=${v}`);
-							return pairs.length ? pairs.join('、') : '-';
-						},
-					},
+					column: truncateCellColumn({
+						width: 180,
+						lines: 1,
+						getText: (row) => formatDefaultParamsSummary(row),
+					}),
 					// 表单中以只读面板预览默认参数, 独占整行
 					form: {
 						col: { span: 24 },
@@ -244,7 +229,7 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				},
 				status: {
 					title: '状态',
-					search: { show: true },
+					search: { show: false },
 					type: 'dict-switch',
 					dict: dict({
 						data: [
@@ -259,7 +244,11 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				description: {
 					title: '描述',
 					type: 'textarea',
-					column: { minWidth: 160, showOverflowTooltip: true },
+					column: truncateCellColumn({
+						width: 160,
+						lines: 2,
+						getText: (row) => row.description || '',
+					}),
 					form: { col: { span: 24 }, component: { props: { rows: 3 } } },
 				},
 			},

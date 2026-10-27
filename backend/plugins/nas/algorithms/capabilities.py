@@ -31,6 +31,14 @@ SEARCH_STEPS_MODES = {
         "fields": ["warmup_epochs", "population_size", "num_cycles"],
         "defaults": {"warmup_epochs": 2, "population_size": 8, "num_cycles": 20},
     },
+    "warmup_plus_controller_steps": {
+        "fields": ["warmup_epochs", "controller_steps"],
+        "defaults": {"warmup_epochs": 2, "controller_steps": 20},
+    },
+    "num_episodes": {
+        "fields": ["num_episodes"],
+        "defaults": {"num_episodes": 20},
+    },
 }
 
 # DARTS 完整能力(迁移回填与文档参考)
@@ -77,11 +85,59 @@ SNAS_CAPABILITIES = {
     "baseline_peers": ["darts"],
 }
 
+# ENAS: Google RL + 权重共享; 总步数 = warmup_epochs + controller_steps
+ENAS_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_plus_controller_steps",
+    "search_steps_fields": ["warmup_epochs", "controller_steps"],
+    "baseline_peers": ["nasnet"],
+}
+
+# NASNet: Google RL; 总步数 = num_episodes
+NASNET_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "num_episodes",
+    "search_steps_fields": ["num_episodes"],
+    "baseline_peers": ["enas"],
+}
+
+# AmoebaNet: Google 锦标赛 Regularized Evolution; 总步数同 RE
+AMOEBANET_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_population_cycles",
+    "search_steps_fields": ["warmup_epochs", "population_size", "num_cycles"],
+    "baseline_peers": ["re"],
+}
+
+# MnasNet: Google 多目标 RL; 总步数 = warmup_epochs + controller_steps
+MNASNET_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_plus_controller_steps",
+    "search_steps_fields": ["warmup_epochs", "controller_steps"],
+    "baseline_peers": ["enas"],
+}
+
 _CODE_CAPABILITY_TEMPLATES = {
     "darts": DARTS_CAPABILITIES,
     "rsps": RSPS_CAPABILITIES,
     "re": RE_CAPABILITIES,
     "snas": SNAS_CAPABILITIES,
+    "enas": ENAS_CAPABILITIES,
+    "nasnet": NASNET_CAPABILITIES,
+    "amoebanet": AMOEBANET_CAPABILITIES,
+    "mnasnet": MNASNET_CAPABILITIES,
 }
 
 
@@ -151,6 +207,14 @@ def get_effective_capabilities(algorithm):
         return normalize_capabilities(RSPS_CAPABILITIES)
     if code == "re":
         return normalize_capabilities(RE_CAPABILITIES)
+    if code == "enas":
+        return normalize_capabilities(ENAS_CAPABILITIES)
+    if code == "nasnet":
+        return normalize_capabilities(NASNET_CAPABILITIES)
+    if code == "amoebanet":
+        return normalize_capabilities(AMOEBANET_CAPABILITIES)
+    if code == "mnasnet":
+        return normalize_capabilities(MNASNET_CAPABILITIES)
 
     phases = ["search"]
     features = ["training_curves"]

@@ -12,7 +12,7 @@ from nas.algorithms.runner_base import (
     cleanup_phase,
     load_task,
     make_callbacks,
-    mark_cancelled,
+    handle_task_cancelled,
     mark_success,
     record_phase_exception,
     require_search_genotype,
@@ -97,7 +97,7 @@ def run(task_id):
         task_logger.info("最终架构 genotype: %s", genotype)
         logger.info("NAS task %s success, best_acc=%s", task_id, result["best_acc"])
     except TaskCancelled:
-        mark_cancelled(task_id, task_logger)
+        handle_task_cancelled(task_id, task_logger)
     except Exception as e:
         record_phase_exception(task_id, task, "search", e, task_logger)
     finally:
@@ -154,7 +154,7 @@ def run_retrain(task_id):
         )
         logger.info("NAS task %s retrain success, eval_best_acc=%s", task_id, ret["best_acc"])
     except TaskCancelled:
-        mark_cancelled(task_id, task_logger, log_label="重训任务")
+        handle_task_cancelled(task_id, task_logger, log_label="重训任务")
         logger.info("NAS task %s retrain cancelled", task_id)
     except Exception as e:
         record_phase_exception(task_id, task, "retrain", e, task_logger)

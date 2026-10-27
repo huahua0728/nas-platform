@@ -20,4 +20,21 @@ ALGORITHM_DESCRIPTIONS = {
         "初始化种群后, 每轮取最老个体变异得到子代并评估入队, 迭代改进架构。"
         "支持重训、进化候选柱状图, 可与 RSPS 对比。"
     ),
+    "enas": (
+        "高效架构搜索(ENAS, Google): RL 控制器 + 超网权重共享。"
+        "预热后逐步采样子架构、训练共享权重并以验证精度更新控制器。"
+        "支持搜索/重训/架构图, 可与 NASNet 对比。"
+    ),
+    "nasnet": (
+        "NASNet (Google): RL 控制器采样 cell 结构, 每 episode 训练子网络并以验证精度作 reward。"
+        "经典强化学习 NAS 代表, 支持搜索/重训/架构图, 可与 ENAS 对比。"
+    ),
+    "amoebanet": (
+        "AmoebaNet (Google): Regularized Evolution + 锦标赛父代选择。"
+        "在 DARTS 搜索空间上进化搜索, 与 RE 的 FIFO 策略形成对比, 支持重训与架构图。"
+    ),
+    "mnasnet": (
+        "MnasNet (Google): 多目标 RL 架构搜索, 在精度与参数量/FLOPs 间权衡。"
+        "RL 控制器 + 权重共享, 复合 reward 驱动搜索, 支持重训/架构图, 可与 ENAS 对比。"
+    ),
 }

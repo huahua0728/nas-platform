@@ -1,5 +1,20 @@
 import * as api from './api';
 import { dict, UserPageQuery, AddReq, DelReq, EditReq, CrudExpose, CreateCrudOptionsProps, CreateCrudOptionsRet } from '@fast-crud/fast-crud';
+import { prettyPrintLogValue } from './formatLogField';
+
+/** 查看页长文本：等宽、多行、只读 */
+const logDetailTextarea = {
+	disabled: true,
+	col: { span: 24 },
+	component: {
+		props: {
+			type: 'textarea',
+			readonly: true,
+			autosize: { minRows: 4, maxRows: 22 },
+		},
+		class: 'operation-log-detail-text',
+	},
+};
 
 const ACTION_LABELS: Record<string, string> = {
 	task_create: '创建任务',
@@ -47,6 +62,29 @@ function formatActionType(row: any) {
 	return row.action_type_label || ACTION_LABELS[row.action_type] || row.action_type || '-';
 }
 
+function parseResultObject(raw: unknown): Record<string, unknown> | null {
+	if (!raw) return null;
+	if (typeof raw === 'object') return raw as Record<string, unknown>;
+	if (typeof raw !== 'string') return null;
+	const text = raw.trim();
+	if (!text) return null;
+	try {
+		const parsed = JSON.parse(text);
+		return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+	} catch {
+		const match = text.match(/['"]msg['"]\s*:\s*['"]([^'"]*)['"]/);
+		return match ? { msg: match[1] } : null;
+	}
+}
+
+function formatFailureHint(row: any) {
+	if (row.status !== false) return '';
+	if (row.error_msg_display) return row.error_msg_display;
+	const fromResult = parseResultObject(row.json_result);
+	if (fromResult?.msg) return String(fromResult.msg);
+	return '';
+}
+
 export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProps): CreateCrudOptionsRet {
 	const pageRequest = async (query: UserPageQuery) => {
 		return await api.GetList(query);
@@ -68,6 +106,10 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				addRequest,
 				editRequest,
 				delRequest,
+			},
+			form: {
+				wrapper: { is: 'el-drawer', title: '操作日志详情', size: '720px' },
+				labelWidth: '100px',
 			},
 			pagination: {
 				show: true,
@@ -157,9 +199,12 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 					},
 					form: {
 						disabled: true,
+						col: { span: 24 },
+						valueBuilder({ row }: any) {
+							return row.summary_text || formatSummary(row);
+						},
 						component: {
-							props: { type: 'textarea' },
-							autosize: { minRows: 2, maxRows: 6 },
+							props: { type: 'textarea', readonly: true, autosize: { minRows: 2, maxRows: 6 } },
 						},
 					},
 				},
@@ -199,27 +244,31 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				error_msg: {
 					title: '错误信息',
 					type: 'text',
+					column: { show: false },
+					form: { show: false },
+				},
+				error_msg_display: {
+					title: '失败说明',
+					type: 'text',
 					column: {
-						minWidth: 180,
+						minWidth: 220,
 						showOverflowTooltip: true,
-						formatter: ({ row }: any) => {
-							if (row.error_msg) return row.error_msg;
-							if (row.status === false && row.json_result) {
-								try {
-									const jr = typeof row.json_result === 'string' ? JSON.parse(row.json_result) : row.json_result;
-									return jr?.msg || '';
-								} catch {
-									return row.json_result;
-								}
-							}
-							return '';
-						},
+						formatter: ({ row }: any) => formatFailureHint(row),
 					},
 					form: {
 						disabled: true,
+						col: { span: 24 },
+						order: 35,
+						show: ({ form }: any) => form?.status === false,
+						valueBuilder({ row }: any) {
+							return formatFailureHint(row);
+						},
 						component: {
-							props: { type: 'textarea' },
-							autosize: { minRows: 2, maxRows: 8 },
+							props: {
+								type: 'textarea',
+								readonly: true,
+								autosize: { minRows: 2, maxRows: 10 },
+							},
 						},
 					},
 				},
@@ -235,10 +284,9 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 					type: 'text',
 					column: { show: false },
 					form: {
-						disabled: true,
-						component: {
-							props: { type: 'textarea' },
-							autosize: { minRows: 3, maxRows: 10 },
+						...logDetailTextarea,
+						valueBuilder({ row }: any) {
+							return prettyPrintLogValue(row.biz_context);
 						},
 					},
 				},
@@ -246,67 +294,61 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 					title: '请求模块',
 					type: 'text',
 					column: { show: false },
-					form: { disabled: true },
+					form: { show: false },
 				},
 				request_path: {
 					title: '请求地址',
 					type: 'text',
 					column: { show: false },
-					form: { disabled: true },
+					form: { show: false },
 				},
 				request_method: {
 					title: '请求方法',
 					type: 'text',
 					column: { show: false },
-					form: { disabled: true },
+					form: { show: false },
 				},
 				request_body: {
 					title: '请求参数',
 					type: 'text',
 					column: { show: false },
-					form: {
-						disabled: true,
-						component: {
-							props: { type: 'textarea' },
-							autosize: { minRows: 2, maxRows: 8 },
-						},
-					},
+					form: { show: false },
 				},
 				request_ip: {
 					title: 'IP地址',
 					type: 'text',
 					column: { show: false },
-					form: { disabled: true },
+					form: { show: false },
 				},
 				request_browser: {
 					title: '浏览器',
 					type: 'text',
 					column: { show: false },
-					form: { disabled: true },
+					form: { show: false },
 				},
 				request_os: {
 					title: '操作系统',
 					type: 'text',
 					column: { show: false },
-					form: { disabled: true },
+					form: { show: false },
 				},
 				response_code: {
 					title: '响应码',
 					type: 'text',
 					column: { show: false },
-					form: { disabled: true },
+					form: { show: false },
 				},
 				json_result: {
 					title: '返回信息',
 					type: 'text',
 					column: { show: false },
-					form: { disabled: true },
+					form: { show: false },
 				},
 				request_msg: {
 					title: '操作说明',
 					type: 'text',
 					column: { show: false },
-					form: { disabled: true },
+					form: { show: false },
 				},
 			},
 		},

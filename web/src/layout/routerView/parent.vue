@@ -110,11 +110,12 @@ onUnmounted(() => {
 	mittBus.off('onTagsViewRefreshRouterView', () => { });
 });
 // 监听路由变化，防止 tagsView 多标签时，切换动画消失
-// https://toscode.gitee.com/lyt-top/vue-next-admin/pulls/38/files
+// 仅用 path 作 key: 同页 query 变化(筛选/Deep Link)不销毁组件, 避免抽屉/弹层闪断
+// 右键刷新仍通过 onTagsViewRefreshRouterView 写入 fullPath 强制 remount
 watch(
-	() => route.fullPath,
+	() => route.path,
 	() => {
-		state.refreshRouterViewKey = decodeURI(route.fullPath);
+		state.refreshRouterViewKey = decodeURI(route.path);
 	},
 	{
 		immediate: true,

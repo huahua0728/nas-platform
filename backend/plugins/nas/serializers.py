@@ -131,10 +131,23 @@ class NasAlgorithmSerializer(CustomModelSerializer):
 class NasDatasetSerializer(CustomModelSerializer):
     """数据集-序列化器"""
 
+    data_source_type = serializers.SerializerMethodField(read_only=True)
+    data_source_label = serializers.SerializerMethodField(read_only=True)
+
     class Meta:
         model = NasDataset
         fields = "__all__"
         read_only_fields = ["id"]
+
+    def get_data_source_type(self, obj):
+        from nas.datasets.meta import resolve_data_source_type
+
+        return resolve_data_source_type(getattr(obj, "code", None))
+
+    def get_data_source_label(self, obj):
+        from nas.datasets.meta import resolve_data_source_label
+
+        return resolve_data_source_label(getattr(obj, "code", None))
 
 
 class NasTaskSerializer(CustomModelSerializer):
@@ -142,6 +155,7 @@ class NasTaskSerializer(CustomModelSerializer):
 
     algorithm_name = serializers.CharField(source="algorithm.name", read_only=True)
     algorithm_code = serializers.CharField(source="algorithm.code", read_only=True)
+    algorithm_params_schema = serializers.SerializerMethodField(read_only=True)
     algorithm_capabilities = serializers.SerializerMethodField(read_only=True)
     dataset_name = serializers.CharField(source="dataset.name", read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
@@ -168,6 +182,11 @@ class NasTaskSerializer(CustomModelSerializer):
             return obj.result
         except Exception:
             return None
+
+    def get_algorithm_params_schema(self, obj):
+        if not obj.algorithm_id:
+            return {}
+        return obj.algorithm.params_schema or {}
 
     def get_algorithm_capabilities(self, obj):
         if not obj.algorithm_id:

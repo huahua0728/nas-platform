@@ -1,7 +1,7 @@
 <template>
 	<div class="layout-logo" v-if="setShowLogo" @click="onThemeConfigChange">
 		<img :src="siteLogo" class="layout-logo-medium-img" />
-		<span style="font-size: x-large">{{ getSystemConfig['login.site_title'] || themeConfig.globalTitle }}</span>
+		<span style="font-size: x-large">{{ siteTitle }}</span>
 	</div>
 	<div class="layout-logo-size" v-else @click="onThemeConfigChange">
 		<img :src="siteLogo" class="layout-logo-size-img" />
@@ -14,6 +14,7 @@ import { storeToRefs } from 'pinia';
 import { useThemeConfig } from '/@/stores/themeConfig';
 import logoMini from '/@/assets/logo-mini.svg';
 import { SystemConfigStore } from "/@/stores/systemConfig";
+import { formatSiteTitle } from '/@/utils/siteTitle';
 import _ from "lodash-es";
 // 定义变量内容
 const storesThemeConfig = useThemeConfig();
@@ -35,6 +36,10 @@ const { systemConfig } = storeToRefs(systemConfigStore)
 const getSystemConfig = computed(() => {
 	return systemConfig.value
 })
+
+const siteTitle = computed(() =>
+	formatSiteTitle(getSystemConfig.value['login.site_title'], themeConfig.value.globalTitle),
+)
 
 const siteLogo = computed(() => {
 	if (!_.isEmpty(getSystemConfig.value['login.site_logo'])) {

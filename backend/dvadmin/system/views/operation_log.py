@@ -31,6 +31,7 @@ class OperationLogSerializer(CustomModelSerializer):
     action_type_label = serializers.SerializerMethodField(read_only=True)
     summary_text = serializers.SerializerMethodField(read_only=True)
     params_summary = serializers.SerializerMethodField(read_only=True)
+    error_msg_display = serializers.SerializerMethodField(read_only=True)
 
     def _get_task(self, obj):
         cache = self.context.setdefault("_task_cache", {})
@@ -57,6 +58,19 @@ class OperationLogSerializer(CustomModelSerializer):
         _, _, phase = infer_path_meta(obj.request_path)
         ctx = build_biz_context(obj, task=self._get_task(obj), phase=phase)
         return format_params_summary(ctx)
+
+    def get_error_msg_display(self, obj):
+        raw = infer_error_msg(obj)
+        if not raw and getattr(obj, "error_msg", None):
+            raw = str(obj.error_msg).strip() or None
+        if not raw:
+            return ""
+        try:
+            from nas.errors import humanize_error_msg
+
+            return humanize_error_msg(raw, lang="zh")
+        except Exception:
+            return raw
 
     class Meta:
         model = OperationLog

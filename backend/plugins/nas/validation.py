@@ -68,31 +68,55 @@ def _is_imagefolder_dataset(dataset):
     return code == "imagefolder" or code.startswith("imagefolder_")
 
 
+def _is_imagenet_dataset(dataset):
+    code = (getattr(dataset, "code", None) or "").strip()
+    return code in ("imagenet1k", "imagenet100", "imagenet10")
+
+
+def _validate_train_layout(train_dir, *, kind_label):
+    if not os.path.isdir(train_dir):
+        return f"{kind_label} 缺少 train/ 子目录: {train_dir}"
+    try:
+        entries = os.listdir(train_dir)
+    except OSError as exc:
+        return f"无法读取 {kind_label} train/ 目录: {exc}"
+    class_dirs = [name for name in entries if os.path.isdir(os.path.join(train_dir, name))]
+    if not class_dirs:
+        return f"{kind_label} train/ 下未发现类别子目录: {train_dir}"
+    return ""
+
+
+def _validate_eval_split(root, *, kind_label):
+    for split in ("val", "valid", "test"):
+        if os.path.isdir(os.path.join(root, split)):
+            return ""
+    return f"{kind_label} 缺少 val/ 或 test/ 子目录: {root}"
+
+
 def validate_dataset_ready(dataset):
     """
     校验数据集是否可用于训练。
-    ImageFolder 类数据集必须配置有效 path 且含 train/ 子目录。
+    ImageFolder / ImageNet 类数据集必须配置有效 path 且含 train/ 子目录。
     返回错误信息字符串; 为空表示通过。
     """
     if not dataset:
         return ""
-    if not _is_imagefolder_dataset(dataset):
+    is_imagefolder = _is_imagefolder_dataset(dataset)
+    is_imagenet = _is_imagenet_dataset(dataset)
+    if not is_imagefolder and not is_imagenet:
         return ""
     root = (getattr(dataset, "path", None) or "").strip()
+    kind_label = "ImageNet" if is_imagenet else "ImageFolder"
+    ds_name = getattr(dataset, "name", dataset.code)
     if not root:
-        return f"数据集[{getattr(dataset, 'name', dataset.code)}]为 ImageFolder 格式, 必须配置数据路径"
+        return f"数据集[{ds_name}]为 {kind_label} 格式, 必须配置数据路径"
     if not os.path.isdir(root):
         return f"数据集路径不存在: {root}"
-    train_dir = os.path.join(root, "train")
-    if not os.path.isdir(train_dir):
-        return f"ImageFolder 数据集缺少 train/ 子目录: {train_dir}"
-    try:
-        entries = os.listdir(train_dir)
-    except OSError as exc:
-        return f"无法读取数据集 train/ 目录: {exc}"
-    class_dirs = [name for name in entries if os.path.isdir(os.path.join(train_dir, name))]
-    if not class_dirs:
-        return f"ImageFolder train/ 下未发现类别子目录: {train_dir}"
+    train_err = _validate_train_layout(os.path.join(root, "train"), kind_label=kind_label)
+    if train_err:
+        return train_err
+    if is_imagenet:
+        return _validate_eval_split(root, kind_label=kind_label)
     return ""
 
 

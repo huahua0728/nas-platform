@@ -1,5 +1,133 @@
 .fs-page {
-  background-color: rgb(255, 255, 255);
-    border-radius: 10px;
-    height: 88vh !important;
+	background-color: rgb(255, 255, 255);
+	border-radius: 10px;
+	height: 88vh !important;
+}
+
+/* NAS 页面: 撑满父容器(避免底部露出灰色背景), 分页固定于右下 */
+.fs-page.nas-page {
+	height: auto !important;
+	top: 0;
+	bottom: 0;
+
+	.fs-page-content {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		min-height: 0;
+	}
+
+	.nas-resource-bar,
+	.nas-view-toggle,
+	.gallery-toolbar,
+	.nas-gallery-toolbar {
+		flex-shrink: 0;
+	}
+
+	.fs-crud-container {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.fs-crud-container > .fs-container {
+		flex: 1;
+		min-height: 0;
+		height: auto !important;
+		padding-bottom: 0;
+	}
+
+	.fs-crud-footer .fs-crud-pagination {
+		justify-content: flex-end !important;
+	}
+
+	.fs-crud-footer .fs-crud-pagination .fs-pagination {
+		flex: 0 1 auto !important;
+	}
+
+	.el-table .cell {
+		overflow: hidden;
+	}
+
+	.nas-table-cell-truncate {
+		font-size: 13px;
+		line-height: 1.5;
+		color: var(--el-text-color-regular);
+	}
+
+	.nas-card-view {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+
+		&__body {
+			flex: 1;
+			min-height: 0;
+			overflow-y: auto;
+		}
+
+		&__footer {
+			flex-shrink: 0;
+			display: flex;
+			justify-content: flex-end;
+			align-items: center;
+			padding: 10px 12px;
+			border-top: 1px solid var(--el-border-color-lighter);
+			background: var(--el-bg-color);
+		}
+
+		&__total {
+			font-size: 13px;
+			color: var(--el-text-color-secondary);
+		}
+	}
+
+	/* 卡片模式: 保留 fs-crud 挂载(抽屉/表单), 隐藏搜索栏/表格/分页 */
+	.fs-crud-container.nas-crud--table-collapsed {
+		flex: 0 0 auto !important;
+		min-height: 0 !important;
+		height: auto !important;
+		overflow: visible !important;
+
+		> .fs-container,
+		.fs-container {
+			flex: 0 0 auto !important;
+			min-height: 0 !important;
+			height: auto !important;
+		}
+
+		.box {
+			height: auto !important;
+			min-height: 0 !important;
+		}
+
+		.inner {
+			position: relative !important;
+			height: auto !important;
+			min-height: 0 !important;
+			top: auto !important;
+			bottom: auto !important;
+		}
+
+		.inner > .header,
+		.inner > .footer {
+			display: none !important;
+		}
+
+		.inner > .body {
+			flex: 0 0 auto !important;
+			min-height: 0 !important;
+			overflow: visible !important;
+			padding: 0 !important;
+		}
+
+		.el-table,
+		.fs-table,
+		.fs-crud-pagination {
+			display: none !important;
+		}
+	}
 }

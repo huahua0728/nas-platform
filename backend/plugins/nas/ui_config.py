@@ -1,12 +1,14 @@
 NAS_TOP_PATH = '/nas'
 LOG_TOP_PATH = '/log'
 OPERATION_LOG_PATH = '/operationLog'
-SITE_TITLE = 'Nas算法平台'
+SITE_TITLE = 'NAS算法平台'
 TITLE_CONFIG_KEYS = ('site_title', 'web_title')
 
 # NAS平台菜单定义, parent_path为None表示顶层菜单
 NAS_MENU_SPEC = [
     dict(name='NAS平台', web_path='/nas', is_catalog=True, icon='iconfont icon-system', sort=100, parent_path=None),
+    dict(name='工作台', web_path='/nasDashboard', component='nas/dashboard/index', component_name='nasDashboard',
+         icon='iconfont icon-shouye', sort=0, parent_path='/nas'),
     dict(name='任务管理', web_path='/nasTask', component='nas/task/index', component_name='nasTask',
          icon='iconfont icon-caijian', sort=1, parent_path='/nas'),
     dict(name='算法管理', web_path='/nasAlgorithm', component='nas/algorithm/index', component_name='nasAlgorithm',
@@ -29,7 +31,7 @@ def apply_ui_customization(Menu, SystemConfig):
     """
     应用NAS平台UI定制, 幂等可重复执行:
     1. 侧边栏保留 NAS平台 + 日志管理/操作日志, 其余菜单隐藏
-    2. 站点标题(侧边栏logo/登录页)改为Nas算法平台
+    2. 站点标题(侧边栏logo/登录页)改为NAS算法平台
     传入模型类以兼容数据迁移的历史模型与管理命令的当前模型
     """
     menus = list(Menu.objects.all())
@@ -58,7 +60,11 @@ def apply_ui_customization(Menu, SystemConfig):
         visible_count += int(keep)
 
     # value是JSONField, ORM写入时自动JSON编码, 这里传原始字符串即可
+    # bulk update 不触发 save 信号, 需手动刷新 dispatch 缓存
     SystemConfig.objects.filter(key__in=TITLE_CONFIG_KEYS).update(value=SITE_TITLE)
+    from application import dispatch
+
+    dispatch.refresh_system_config()
     return {'hidden': len(menus) - visible_count, 'title': SITE_TITLE}
 
 

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """历史 OperationLog 字段推断(回填与 API 展示兜底)"""
 
+import ast
 import json
 import re
 
@@ -54,9 +55,20 @@ def _parse_json_result(raw):
         return {}
     if isinstance(raw, dict):
         return raw
+    if not isinstance(raw, str):
+        return {}
+    text = raw.strip()
+    if not text:
+        return {}
     try:
-        return json.loads(raw)
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else {}
     except (TypeError, ValueError, json.JSONDecodeError):
+        pass
+    try:
+        parsed = ast.literal_eval(text)
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, SyntaxError):
         return {}
 
 
@@ -80,11 +92,29 @@ def _is_api_path_summary(summary):
     return bool(text) and "/api/" in text
 
 
+def format_error_msg(raw):
+    """从 error_msg / json_result 提取可读 msg, 忽略 code"""
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        msg = raw.get("msg")
+        return msg if msg else None
+    text = str(raw).strip()
+    if not text:
+        return None
+    parsed = _parse_json_result(text)
+    if parsed.get("msg"):
+        return parsed["msg"]
+    return text
+
+
 def infer_error_msg(log):
     if getattr(log, "error_msg", None):
-        return log.error_msg
+        formatted = format_error_msg(log.error_msg)
+        if formatted:
+            return formatted
     if not getattr(log, "status", True):
-        return _parse_json_result(getattr(log, "json_result", None)).get("msg")
+        return format_error_msg(getattr(log, "json_result", None))
     return None
 
 

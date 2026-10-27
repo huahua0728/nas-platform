@@ -9,7 +9,7 @@ _RULES_ZH = [
     ),
     (
         re.compile(r"No such file or directory.*dataset|FileNotFoundError", re.I),
-        "数据集路径不存在。请在「数据集管理」检查 path，或留空以自动下载 MNIST/CIFAR-10。",
+        "数据集路径不存在。请在「数据集管理」检查 path，或留空以自动下载内置数据集(MNIST/CIFAR/SVHN 等)。",
     ),
     (
         re.compile(r"CUDA error|NVML|cuDNN", re.I),
@@ -18,6 +18,11 @@ _RULES_ZH = [
     (
         re.compile(r"prefork|WorkerLostError|SIGSEGV", re.I),
         "Celery Worker 进程异常退出。NAS 训练须使用 solo 池: "
+        "celery -A application worker -l info --pool=solo --concurrency=1",
+    ),
+    (
+        re.compile(r"does not implement kill_job|TaskPool", re.I),
+        "任务调度配置不当。NAS 训练请使用 Celery solo 池并单并发: "
         "celery -A application worker -l info --pool=solo --concurrency=1",
     ),
     (

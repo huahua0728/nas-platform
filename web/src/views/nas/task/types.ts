@@ -35,6 +35,7 @@ export type NasTask = {
 	algorithm?: number;
 	algorithm_name?: string;
 	algorithm_code?: string;
+	algorithm_params_schema?: Record<string, SchemaField>;
 	algorithm_capabilities?: AlgorithmCapabilities;
 	dataset?: number;
 	dataset_name?: string;
@@ -56,6 +57,8 @@ export type NasTask = {
 	eval_acc?: number | null;
 	celery_task_id?: string | null;
 	create_datetime?: string;
+	started_time?: string | null;
+	finished_time?: string | null;
 };
 
 export type NasResult = {
@@ -141,4 +144,12 @@ export type BaselineCompareResponse = {
 	preset_matched?: boolean;
 	fairness_note?: string | null;
 	note?: string;
+};
+
+export type CreateTaskPreset = {
+	algorithmId?: number;
+	algorithmCode?: string;
+	datasetId?: number;
+	datasetCode?: string;
+	initialStep?: number;
 };

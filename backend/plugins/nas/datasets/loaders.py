@@ -8,6 +8,7 @@ import torch.utils.data
 from application import settings as app_settings
 
 from .imagefolder import resolve_imagefolder_builder
+from .imagenet import is_imagenet_code
 from .registry import EVAL_BUILDERS, SEARCH_BUILDERS, list_supported_datasets
 
 
@@ -16,8 +17,9 @@ def _dataset_root(dataset, code):
 
     if dataset and dataset.path:
         return dataset.path
-    if _is_imagefolder_code(code):
-        raise ValueError(f"ImageFolder 数据集 [{code}] 必须在数据集管理中配置 path")
+    if _is_imagefolder_code(code) or is_imagenet_code(code):
+        label = "ImageNet" if is_imagenet_code(code) else "ImageFolder"
+        raise ValueError(f"{label} 数据集 [{code}] 必须在数据集管理中配置 path")
     root = os.path.join(app_settings.BASE_DIR, "data", code)
     os.makedirs(root, exist_ok=True)
     return root

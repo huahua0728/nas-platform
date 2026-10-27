@@ -30,10 +30,10 @@
 			<el-table-column label="参数档位" min-width="90" align="center">
 				<template #default="{ row }">{{ row.search_preset || '-' }}</template>
 			</el-table-column>
-			<el-table-column prop="search_best_acc" label="搜索 val acc(%)" min-width="120">
+			<el-table-column prop="search_best_acc" label="搜索验证准确率(%)" min-width="120">
 				<template #default="{ row }">{{ fmt(row.search_best_acc) }}</template>
 			</el-table-column>
-			<el-table-column prop="eval_best_acc" label="重训 test acc(%)" min-width="130">
+			<el-table-column prop="eval_best_acc" label="重训测试准确率(%)" min-width="130">
 				<template #default="{ row }">{{ fmt(row.eval_best_acc) }}</template>
 			</el-table-column>
 			<el-table-column prop="params_m" label="参数量(M)" min-width="90">

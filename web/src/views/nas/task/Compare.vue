@@ -18,6 +18,27 @@
 		</div>
 
 		<template v-if="rows.length">
+			<div ref="reportRef" class="compare-report">
+				<div class="compare-report__head">
+					<div>
+						<div class="compare-report__title">对比报告</div>
+						<div class="compare-report__meta">
+							共 {{ rows.length }} 个任务 · {{ reportTime }}
+						</div>
+					</div>
+					<el-space>
+						<el-button size="small" @click="copySummary">复制摘要</el-button>
+						<el-button size="small" @click="printReport">打印报告</el-button>
+					</el-space>
+				</div>
+				<div v-if="conclusions.length" class="compare-report__conclusions">
+					<div v-for="(line, idx) in conclusions" :key="idx" class="conclusion-line">
+						<span class="conclusion-badge">{{ idx + 1 }}</span>
+						<span>{{ line }}</span>
+					</div>
+				</div>
+			</div>
+
 			<!-- 结果汇总表 -->
 			<el-divider content-position="left">结果汇总</el-divider>
 			<el-table :data="rows" border>
@@ -26,14 +47,20 @@
 				<el-table-column prop="dataset_name" label="数据集" width="110" align="center" />
 				<el-table-column label="搜索准确率(%)" width="140" align="center">
 					<template #default="{ row }">
-						<span :class="{ 'best-val': isBest(row, 'best_acc') }">{{ row.result?.best_acc ?? '-' }}</span>
+						<span :class="bestClass(row, 'best_acc')">
+							<span v-if="isBest(row, 'best_acc')" class="best-icon">★</span>
+							{{ row.result?.best_acc ?? '-' }}
+						</span>
 						<div class="col-hint">超网验证</div>
 					</template>
 				</el-table-column>
 				<el-table-column label="重训准确率(%)" width="140" align="center">
 					<template #default="{ row }">
 						<template v-if="hasRetrain(row)">
-							<span :class="{ 'best-val': isBest(row, 'eval_best_acc') }">{{ row.result.eval_best_acc }}</span>
+							<span :class="bestClass(row, 'eval_best_acc')">
+								<span v-if="isBest(row, 'eval_best_acc')" class="best-icon">★</span>
+								{{ row.result.eval_best_acc }}
+							</span>
 							<div class="col-hint">测试集, 主结论</div>
 						</template>
 						<span v-else class="muted">未重训</span>
@@ -41,12 +68,18 @@
 				</el-table-column>
 				<el-table-column label="参数量(M)" width="110" align="center">
 					<template #default="{ row }">
-						<span :class="{ 'best-val': isBest(row, 'params_m') }">{{ row.result?.params_m ?? '-' }}</span>
+						<span :class="bestClass(row, 'params_m')">
+							<span v-if="isBest(row, 'params_m')" class="best-icon">★</span>
+							{{ row.result?.params_m ?? '-' }}
+						</span>
 					</template>
 				</el-table-column>
 				<el-table-column label="计算量(MFLOPs)" width="130" align="center">
 					<template #default="{ row }">
-						<span :class="{ 'best-val': isBest(row, 'flops_m') }">{{ row.result?.flops_m ?? '-' }}</span>
+						<span :class="bestClass(row, 'flops_m')">
+							<span v-if="isBest(row, 'flops_m')" class="best-icon">★</span>
+							{{ row.result?.flops_m ?? '-' }}
+						</span>
 					</template>
 				</el-table-column>
 				<el-table-column label="搜索最优轮次" width="120" align="center">
@@ -60,13 +93,21 @@
 				</el-table-column>
 			</el-table>
 
-			<template v-if="paretoPoints.length >= 2">
-				<el-divider content-position="left">Pareto 前沿 (绿色=非支配解, 主结论用重训 test acc)</el-divider>
-				<p class="hint">横轴为 Params 或 FLOPs(越小越好), 纵轴为准确率(越大越好)。未重训任务使用搜索 val acc。</p>
+			<template v-if="paretoChartPoints.length >= 2">
+				<el-divider content-position="left">Pareto 前沿 (绿色=非支配解, 主结论用重训测试准确率)</el-divider>
+				<p class="hint">
+					横轴为参数量或计算量(越小越好), 纵轴为准确率(越大越好)。非支配判定在内部将准确率转为 100/acc 后与参数量/FLOPs 一并最小化; 灰色为被支配的搜索候选(不连线), 绿色为非支配解; 未重训任务使用搜索验证准确率。
+				</p>
 				<div class="pareto-grid">
 					<div ref="paretoParamsRef" class="pareto-chart" />
 					<div ref="paretoFlopsRef" class="pareto-chart" />
 				</div>
+			</template>
+
+			<template v-if="showParallelCoords">
+				<el-divider content-position="left">超参数平行坐标</el-divider>
+				<p class="hint">每条折线代表一个任务, 纵轴为参数或结果指标。可观察「大 epoch / 小模型 → 高精度」等组合规律。</p>
+				<div ref="parallelChartRef" class="parallel-chart" />
 			</template>
 
 			<!-- 曲线叠加对比: 按阶段过滤, 避免搜索/重训 epoch 叠在同一条轴上 -->
@@ -76,6 +117,7 @@
 					<el-radio-button value="search">架构搜索</el-radio-button>
 					<el-radio-button value="retrain">重训评估</el-radio-button>
 				</el-radio-group>
+				<el-checkbox v-model="chartTopOnly" @change="onChartPhaseChange">仅显示 Top-3 曲线</el-checkbox>
 			</div>
 			<el-alert
 				v-if="rspsSearchHint"
@@ -86,9 +128,9 @@
 				:title="rspsSearchHint"
 			/>
 			<el-divider content-position="left">{{ chartPhaseTitle }} · 验证准确率</el-divider>
-			<div ref="accChartRef" style="height: 320px"></div>
+			<div ref="accChartRef" class="curve-chart"></div>
 			<el-divider content-position="left">{{ chartPhaseTitle }} · 验证损失</el-divider>
-			<div ref="lossChartRef" style="height: 320px"></div>
+			<div ref="lossChartRef" class="curve-chart"></div>
 
 			<template v-if="chartPhase === 'search' && sampleCompareRows.length">
 				<el-divider content-position="left">采样架构对比 (RSPS 等)</el-divider>
@@ -113,6 +155,11 @@
 						fit="contain"
 						style="width: 100%; height: 260px"
 					/>
+					<CellGraphView
+						v-else-if="rowGenotype(row)"
+						:genotype="rowGenotype(row)"
+						:show-reduce="true"
+					/>
 					<el-empty v-else description="暂无架构图" :image-size="40" />
 				</div>
 			</div>
@@ -128,8 +175,12 @@ import { ElMessage } from 'element-plus';
 import { getBaseURL } from '/@/utils/baseUrl';
 import { GetList, GetMetrics, GetResult } from './api';
 import { getTaskCapabilities, hasFeature } from './capabilities';
-import { computeParetoFrontier, toParetoScatterSeries } from './pareto';
+import { buildCompareParetoCandidates } from './compareParetoPoints';
+import { computeParetoFrontier, splitParetoScatterSeries } from './pareto';
 import { extractSamplePoints } from './sampleMetrics';
+import { buildCompareConclusions, buildCompareSummaryText } from './compareReport';
+import { buildParallelAxes, buildParallelSeries, hasParallelData } from './compareParallelCoords';
+import CellGraphView from '../shared/CellGraphView.vue';
 import type { NasMetric, NasResult, NasTask } from './types';
 
 const HIGHER_BETTER = new Set(['best_acc', 'eval_best_acc']);
@@ -139,10 +190,15 @@ type CompareRow = NasTask & {
 	result: NasResult | null;
 };
 
+const emit = defineEmits<{ (e: 'closed'): void }>();
+
 const visible = ref(false);
 const loading = ref(false);
 const compared = ref(false);
 const chartPhase = ref<'search' | 'retrain'>('search');
+const chartTopOnly = ref(false);
+const reportRef = ref<HTMLElement>();
+const reportTime = ref('');
 const taskOptions = ref<any[]>([]);
 const selectedIds = ref<number[]>([]);
 const rows = ref<CompareRow[]>([]);
@@ -150,27 +206,32 @@ const accChartRef = ref();
 const lossChartRef = ref();
 const paretoParamsRef = ref();
 const paretoFlopsRef = ref();
+const parallelChartRef = ref();
 const sampleChartRefs = new Map<number, HTMLElement>();
 const sampleCharts = new Map<number, echarts.ECharts>();
 let accChart: echarts.ECharts | null = null;
 let lossChart: echarts.ECharts | null = null;
 let paretoParamsChart: echarts.ECharts | null = null;
 let paretoFlopsChart: echarts.ECharts | null = null;
+let parallelChart: echarts.ECharts | null = null;
 
-const paretoPoints = computed(() =>
-	rows.value
-		.filter((r) => r.result && (r.result.eval_best_acc != null || r.result.best_acc != null))
-		.map((r) => ({
-			id: r.id,
-			task_name: r.task_name,
-			eval_best_acc: r.result?.eval_best_acc,
-			best_acc: r.result?.best_acc,
-			params_m: r.result?.params_m,
-			flops_m: r.result?.flops_m,
-		})),
-);
+const PARALLEL_COLORS = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#7c4dff', '#00bcd4', '#909399', '#ff7043'];
+
+const paretoChartPoints = computed(() => buildCompareParetoCandidates(rows.value));
 
 const chartPhaseTitle = computed(() => (chartPhase.value === 'retrain' ? '重训评估(测试集)' : '架构搜索(超网验证)'));
+
+const conclusions = computed(() => buildCompareConclusions(rows.value));
+const showParallelCoords = computed(() => hasParallelData(rows.value));
+
+const chartRows = computed(() => {
+	if (!chartTopOnly.value || rows.value.length <= 3) return rows.value;
+	const score = (r: CompareRow) => {
+		if (chartPhase.value === 'retrain') return r.result?.eval_best_acc ?? -1;
+		return r.result?.best_acc ?? -1;
+	};
+	return [...rows.value].sort((a, b) => score(b) - score(a)).slice(0, 3);
+});
 
 const hasRspsSearchRows = computed(() =>
 	rows.value.some((r) => hasFeature(getTaskCapabilities(r), 'sample_metrics', r.algorithm_code)),
@@ -178,7 +239,7 @@ const hasRspsSearchRows = computed(() =>
 
 const rspsSearchHint = computed(() => {
 	if (chartPhase.value !== 'search' || !hasRspsSearchRows.value) return '';
-	return 'RSPS 等采样搜索: 预热步含 train/val, 采样步仅 val; 横轴为搜索 step, 非严格 epoch。';
+	return 'RSPS 等采样搜索: 预热步含训练/验证, 采样步仅验证; 横轴为搜索步数, 非严格轮次。';
 });
 
 const sampleCompareRows = computed(() =>
@@ -199,6 +260,7 @@ const optionLabel = (t: any) => `${t.task_name} (${t.algorithm_name}/${t.dataset
 
 // 架构图完整URL: 后端存media下相对路径, 前端拼API基地址
 const archUrl = (row: any) => (row.result?.arch_image ? getBaseURL('media/' + row.result.arch_image) : '');
+const rowGenotype = (row: CompareRow) => row.result?.genotype || null;
 
 const hasRetrain = (row: any) => row.result?.eval_best_acc != null;
 
@@ -208,6 +270,21 @@ const isBest = (row: any, key: string) => {
 	if (!vals.length || row.result?.[key] == null) return false;
 	const best = HIGHER_BETTER.has(key) ? Math.max(...vals) : Math.min(...vals);
 	return row.result[key] === best;
+};
+
+const bestClass = (row: any, key: string) => (isBest(row, key) ? 'best-val' : '');
+
+const copySummary = async () => {
+	try {
+		await navigator.clipboard.writeText(buildCompareSummaryText(rows.value));
+		ElMessage.success('对比摘要已复制到剪贴板');
+	} catch (e) {
+		ElMessage.error('复制失败, 请手动选择文本');
+	}
+};
+
+const printReport = () => {
+	window.print();
 };
 
 const phaseMetrics = (row: CompareRow) =>
@@ -241,10 +318,12 @@ const doCompare = async () => {
 	try {
 		rows.value = await Promise.all([...selectedIds.value].map(fetchOne));
 		compared.value = true;
+		reportTime.value = new Date().toLocaleString();
 		await nextTick();
 		renderCharts();
 		renderSampleCharts();
 		renderParetoCharts();
+		renderParallelChart();
 	} catch (e) {
 		ElMessage.error('加载对比数据失败');
 	} finally {
@@ -253,32 +332,40 @@ const doCompare = async () => {
 };
 
 const xAxisName = computed(() =>
-	chartPhase.value === 'search' && hasRspsSearchRows.value ? 'step' : 'epoch',
+	chartPhase.value === 'search' && hasRspsSearchRows.value ? '搜索步数' : '轮次',
 );
 
-// 叠加曲线: 每个任务一条线, x轴为 step/epoch 数值轴(兼容各任务轮次不同)
+const curveChartGrid = { left: 56, right: 72, top: 50, bottom: 40, containLabel: true };
+
+// 叠加曲线: 每个任务一条线, x轴为搜索步数/轮次 数值轴(兼容各任务轮次不同)
 const renderCharts = () => {
 	if (!accChartRef.value || !lossChartRef.value) return;
 	if (!accChart) accChart = echarts.init(accChartRef.value);
 	if (!lossChart) lossChart = echarts.init(lossChartRef.value);
-	const names = rows.value.map((r) => r.task_name);
+	const names = chartRows.value.map((r) => r.task_name);
 	const buildOption = (title: string, yName: string, pick: (m: NasMetric) => number | null | undefined) => ({
 		title: { text: title, textStyle: { fontSize: 14 } },
 		tooltip: {
 			trigger: 'axis',
 			formatter(params: any) {
 				const p = Array.isArray(params) ? params[0] : params;
-				const row = rows.value.find((r) => r.task_name === p.seriesName);
+				const row = chartRows.value.find((r) => r.task_name === p.seriesName);
 				const metric = phaseMetrics(row!).find((m) => m.epoch === p.value[0]);
 				const tag = metric ? metricPhaseLabel(metric) : '';
 				return `${p.seriesName}<br/>${xAxisName.value} ${p.value[0]}${tag ? ` (${tag})` : ''}<br/>${yName}: ${p.value[1] ?? '-'}`;
 			},
 		},
 		legend: { data: names },
-		grid: { left: 50, right: 20, top: 50, bottom: 30 },
-		xAxis: { type: 'value', name: xAxisName.value, minInterval: 1 },
+		grid: curveChartGrid,
+		xAxis: {
+			type: 'value',
+			name: xAxisName.value,
+			minInterval: 1,
+			nameLocation: 'end',
+			nameGap: 10,
+		},
 		yAxis: { type: 'value', name: yName },
-		series: rows.value.map((r) => ({
+		series: chartRows.value.map((r) => ({
 			name: r.task_name,
 			type: 'line',
 			smooth: true,
@@ -286,8 +373,8 @@ const renderCharts = () => {
 			data: phaseMetrics(r).map((m) => [m.epoch, pick(m)]),
 		})),
 	});
-	accChart.setOption(buildOption(chartPhaseTitle.value + ' · 验证准确率', 'acc(%)', (m) => m.val_acc), { notMerge: true });
-	lossChart.setOption(buildOption(chartPhaseTitle.value + ' · 验证损失', 'loss', (m) => m.val_loss), { notMerge: true });
+	accChart.setOption(buildOption(chartPhaseTitle.value + ' · 验证准确率', '准确率(%)', (m) => m.val_acc), { notMerge: true });
+	lossChart.setOption(buildOption(chartPhaseTitle.value + ' · 验证损失', '损失', (m) => m.val_loss), { notMerge: true });
 };
 
 const onChartPhaseChange = async () => {
@@ -296,42 +383,128 @@ const onChartPhaseChange = async () => {
 	renderSampleCharts();
 };
 
-const buildParetoOption = (title: string, xName: string, xKey: 'params_m' | 'flops_m', seriesData: any[]) => ({
-	title: { text: title, textStyle: { fontSize: 14 } },
-	tooltip: {
-		trigger: 'item',
-		formatter: (p: any) => `${p.data.name}<br/>${xName}: ${p.value[0]}<br/>acc: ${p.value[1]}%`,
-	},
-	grid: { left: 50, right: 20, top: 50, bottom: 40 },
-	xAxis: { type: 'value', name: xName },
-	yAxis: { type: 'value', name: 'acc(%)' },
-	series: [{ type: 'scatter', data: seriesData }],
-});
+const buildParetoOption = (
+	title: string,
+	xName: string,
+	layers: { dominated: any[]; frontier: any[] },
+) => {
+	const series: any[] = [];
+	if (layers.dominated.length) {
+		series.push({
+			name: '被支配候选',
+			type: 'scatter',
+			data: layers.dominated,
+			z: 1,
+		});
+	}
+	series.push({
+		name: '非支配解',
+		type: 'scatter',
+		data: layers.frontier,
+		itemStyle: { color: '#67c23a' },
+		z: 2,
+	});
+	return {
+		title: { text: title, textStyle: { fontSize: 14 } },
+		legend: layers.dominated.length ? { data: ['被支配候选', '非支配解'], bottom: 0 } : undefined,
+		tooltip: {
+			trigger: 'item',
+			formatter: (p: any) => `${p.data.name}<br/>${xName}: ${p.value[0]}<br/>准确率: ${p.value[1]}%`,
+		},
+		grid: { left: 56, right: 72, top: 50, bottom: layers.dominated.length ? 56 : 40, containLabel: true },
+		xAxis: { type: 'value', name: xName, nameLocation: 'end', nameGap: 10 },
+		yAxis: { type: 'value', name: '准确率(%)' },
+		series,
+	};
+};
+
+const renderParallelChart = () => {
+	if (!parallelChartRef.value || !showParallelCoords.value) return;
+	const axes = buildParallelAxes(rows.value);
+	if (axes.length < 3) return;
+	if (!parallelChart) parallelChart = echarts.init(parallelChartRef.value);
+	const seriesRows = buildParallelSeries(rows.value, axes);
+	parallelChart.setOption(
+		{
+			parallelAxis: axes.map((axis, dim) => ({
+				dim,
+				name: axis.label,
+				nameLocation: 'end',
+				nameGap: 14,
+				inverse: !!axis.inverse,
+			})),
+			parallel: {
+				left: 60,
+				right: 60,
+				top: 36,
+				bottom: 50,
+				parallelAxisDefault: {
+					type: 'value',
+					nameTextStyle: { fontSize: 12 },
+					axisLine: { lineStyle: { color: '#c0c4cc' } },
+					axisLabel: { fontSize: 11 },
+				},
+			},
+			tooltip: {
+				trigger: 'item',
+				formatter: (p: any) => {
+					const lines = [p.name as string];
+					axes.forEach((axis, idx) => {
+						const val = p.value?.[idx];
+						lines.push(`${axis.label}: ${val ?? '-'}`);
+					});
+					return lines.join('<br/>');
+				},
+			},
+			series: [
+				{
+					type: 'parallel',
+					lineStyle: { width: 2, opacity: 0.78 },
+					smooth: true,
+					data: seriesRows.map((row, idx) => ({
+						name: row.name,
+						value: row.values.map((v) => (v == null ? '-' : v)),
+						lineStyle: { color: PARALLEL_COLORS[idx % PARALLEL_COLORS.length] },
+					})),
+				},
+			],
+		},
+		{ notMerge: true },
+	);
+};
 
 const renderParetoCharts = () => {
-	if (paretoPoints.value.length < 2) return;
-	const { paretoIds } = computeParetoFrontier(paretoPoints.value);
+	const points = paretoChartPoints.value;
+	if (points.length < 2) return;
 	if (paretoParamsRef.value) {
+		const { paretoKeys } = computeParetoFrontier(points, {
+			objectives: ['acc', 'params'],
+		});
 		if (!paretoParamsChart) paretoParamsChart = echarts.init(paretoParamsRef.value);
-		const data = toParetoScatterSeries(paretoPoints.value, paretoIds, 'params_m');
-		if (data.length) {
+		const layers = splitParetoScatterSeries(points, paretoKeys, 'params_m');
+		if (layers.frontier.length || layers.dominated.length) {
 			paretoParamsChart.setOption(
-				buildParetoOption('Acc vs Params (Pareto)', 'Params(M)', 'params_m', data),
+				buildParetoOption('准确率 vs 参数量 (Pareto)', '参数量(M)', layers),
 				{ notMerge: true },
 			);
 		}
 	}
 	if (paretoFlopsRef.value) {
+		const { paretoKeys } = computeParetoFrontier(points, {
+			objectives: ['acc', 'flops'],
+		});
 		if (!paretoFlopsChart) paretoFlopsChart = echarts.init(paretoFlopsRef.value);
-		const data = toParetoScatterSeries(paretoPoints.value, paretoIds, 'flops_m');
-		if (data.length) {
+		const layers = splitParetoScatterSeries(points, paretoKeys, 'flops_m');
+		if (layers.frontier.length || layers.dominated.length) {
 			paretoFlopsChart.setOption(
-				buildParetoOption('Acc vs FLOPs (Pareto)', 'FLOPs(M)', 'flops_m', data),
+				buildParetoOption('准确率 vs 计算量 (Pareto)', '计算量(MFLOPs)', layers),
 				{ notMerge: true },
 			);
 		}
 	}
 };
+
+const sampleChartGrid = { left: 56, right: 70, top: 44, bottom: 48, containLabel: true };
 
 const renderSampleCharts = () => {
 	sampleCharts.forEach((c) => c.dispose());
@@ -343,14 +516,28 @@ const renderSampleCharts = () => {
 		if (!points.length) return;
 		const chart = echarts.init(el);
 		sampleCharts.set(row.id, chart);
+		const labelInterval = points.length > 20 ? Math.max(0, Math.ceil(points.length / 16) - 1) : 0;
 		chart.setOption({
 			tooltip: { trigger: 'axis' },
-			grid: { left: 40, right: 10, top: 20, bottom: 30 },
-			xAxis: { type: 'category', data: points.map((p) => `#${p.sample}`) },
-			yAxis: { type: 'value', name: 'val%' },
+			grid: sampleChartGrid,
+			xAxis: {
+				type: 'category',
+				data: points.map((p) => `#${p.sample}`),
+				name: '采样序号',
+				nameLocation: 'end',
+				nameGap: 12,
+				axisLabel: { interval: labelInterval },
+			},
+			yAxis: {
+				type: 'value',
+				name: '验证准确率(%)',
+				nameLocation: 'end',
+				nameGap: 12,
+			},
 			series: [
 				{
 					type: 'bar',
+					barMaxWidth: 48,
 					data: points.map((p) => ({
 						value: p.val_acc,
 						itemStyle: p.is_best ? { color: '#67c23a' } : undefined,
@@ -384,6 +571,7 @@ const open = async (presetIds?: number[]) => {
 const cleanup = () => {
 	rows.value = [];
 	compared.value = false;
+	emit('closed');
 };
 
 onBeforeUnmount(() => {
@@ -391,6 +579,7 @@ onBeforeUnmount(() => {
 	lossChart?.dispose();
 	paretoParamsChart?.dispose();
 	paretoFlopsChart?.dispose();
+	parallelChart?.dispose();
 	sampleCharts.forEach((c) => c.dispose());
 	sampleCharts.clear();
 });
@@ -462,7 +651,7 @@ defineExpose({ open });
 	border-radius: 6px;
 }
 .sample-chart {
-	height: 220px;
+	height: 280px;
 }
 .pareto-grid {
 	display: flex;
@@ -474,5 +663,70 @@ defineExpose({ open });
 	flex: 1 1 360px;
 	height: 300px;
 	min-width: 320px;
+}
+.parallel-chart {
+	height: 360px;
+	margin-bottom: 12px;
+}
+.curve-chart {
+	height: 340px;
+}
+.compare-report {
+	margin-bottom: 16px;
+	padding: 16px 18px;
+	border-radius: 12px;
+	border: 1px solid var(--el-border-color-lighter);
+	background: linear-gradient(135deg, var(--el-color-primary-light-9), var(--el-bg-color));
+}
+.compare-report__head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 12px;
+}
+.compare-report__title {
+	font-size: 18px;
+	font-weight: 700;
+	color: var(--el-text-color-primary);
+}
+.compare-report__meta {
+	font-size: 12px;
+	color: var(--el-text-color-secondary);
+	margin-top: 4px;
+}
+.compare-report__conclusions {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.conclusion-line {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--el-text-color-regular);
+}
+.conclusion-badge {
+	flex: 0 0 20px;
+	height: 20px;
+	border-radius: 50%;
+	background: var(--el-color-primary);
+	color: #fff;
+	font-size: 11px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-weight: 700;
+}
+.best-icon {
+	color: #e6a23c;
+	margin-right: 2px;
+}
+@media print {
+	.compare-toolbar {
+		display: none;
+	}
 }
 </style>

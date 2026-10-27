@@ -13,6 +13,10 @@ ALGORITHM_MODULES = {
     "rsps": "nas.algorithms.rsps.runner",
     "re": "nas.algorithms.re.runner",
     "snas": "nas.algorithms.snas.runner",
+    "enas": "nas.algorithms.enas.runner",
+    "nasnet": "nas.algorithms.nasnet.runner",
+    "amoebanet": "nas.algorithms.amoebanet.runner",
+    "mnasnet": "nas.algorithms.mnasnet.runner",
 }
 
 # setuptools entry_points 组名: nas.algorithms

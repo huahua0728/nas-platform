@@ -1,38 +1,61 @@
 # -*- coding: utf-8 -*-
-"""多目标 Pareto 前沿计算(Acc↑, Params↓, FLOPs↓)"""
+"""多目标 Pareto 前沿: 统一最小化 (100/acc, params, flops)"""
+
+DEFAULT_OBJECTIVES = ("acc", "params", "flops")
 
 
-def _metric_tuple(point):
+def acc_min_cost(acc):
+    """准确率(%) 的倒数尺度, 越小表示精度越高"""
+    acc = max(float(acc), 1e-6)
+    return 100.0 / acc
+
+
+def _resolve_acc(point):
     acc = point.get("eval_best_acc")
     if acc is None:
         acc = point.get("best_acc")
-    params = point.get("params_m")
-    flops = point.get("flops_m")
-    if acc is None:
-        return None
-    return (float(acc), float(params or 0), float(flops or 0))
+    return None if acc is None else float(acc)
 
 
-def dominates(a, b):
-    """a 是否 Pareto 支配 b (准确率更高且 params/flops 不更差)"""
-    acc_a, p_a, f_a = a
-    acc_b, p_b, f_b = b
-    better_or_equal = acc_a >= acc_b and p_a <= p_b and f_a <= f_b
-    strictly_better = acc_a > acc_b or p_a < p_b or f_a < f_b
-    return better_or_equal and strictly_better
+def _cost_vector(point, objectives):
+    acc = _resolve_acc(point)
+    costs = []
+    for obj in objectives:
+        if obj == "acc":
+            if acc is None:
+                return None
+            costs.append(acc_min_cost(acc))
+        elif obj == "params":
+            costs.append(float(point.get("params_m") or 0))
+        else:
+            costs.append(float(point.get("flops_m") or 0))
+    return costs
 
 
-def compute_pareto_frontier(points):
+def dominates_min(a, b):
+    """a 是否 Pareto 支配 b (各目标均为最小化)"""
+    strictly = False
+    for x, y in zip(a, b):
+        if x > y:
+            return False
+        if x < y:
+            strictly = True
+    return strictly
+
+
+def compute_pareto_frontier(points, objectives=None):
     """
-    输入: [{"task_id", "task_name", "eval_best_acc", "params_m", "flops_m"}, ...]
-    返回: {"frontier": [...], "dominated": [...], "pareto_ids": set}
+    输入: [{"task_id", "eval_best_acc", "params_m", "flops_m"}, ...]
+    objectives: 参与判定的目标键, 默认 acc+params+flops
+    返回: {"frontier": [...], "dominated": [...], "pareto_ids": list}
     """
+    objs = tuple(objectives or DEFAULT_OBJECTIVES)
     enriched = []
     for item in points or []:
-        metrics = _metric_tuple(item)
-        if metrics is None:
+        costs = _cost_vector(item, objs)
+        if costs is None:
             continue
-        enriched.append({**item, "_metrics": metrics})
+        enriched.append({**item, "_costs": costs})
 
     frontier = []
     pareto_ids = set()
@@ -41,17 +64,17 @@ def compute_pareto_frontier(points):
         for j, b in enumerate(enriched):
             if i == j:
                 continue
-            if dominates(b["_metrics"], a["_metrics"]):
+            if dominates_min(b["_costs"], a["_costs"]):
                 dominated_by_other = True
                 break
         if not dominated_by_other:
-            frontier.append({k: v for k, v in a.items() if k != "_metrics"})
+            frontier.append({k: v for k, v in a.items() if k != "_costs"})
             tid = a.get("task_id") or a.get("id")
             if tid is not None:
                 pareto_ids.add(tid)
 
     dominated = [
-        {k: v for k, v in item.items() if k != "_metrics"}
+        {k: v for k, v in item.items() if k != "_costs"}
         for item in enriched
         if (item.get("task_id") or item.get("id")) not in pareto_ids
     ]

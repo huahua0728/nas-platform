@@ -1,5 +1,5 @@
 <template>
-	<el-dialog v-model="visible" title="创建实验组 (多 seed 批量搜索)" width="640px" destroy-on-close @close="reset">
+	<el-dialog v-model="visible" title="创建实验组 (多 seed 批量搜索)" width="720px" destroy-on-close @close="onClose">
 		<el-form label-width="110px">
 			<el-form-item label="实验组名称" required>
 				<el-input v-model="form.name" placeholder="如 DARTS-CIFAR10-3seeds" />
@@ -36,9 +36,29 @@
 					{{ summary.search_acc.mean }} ± {{ summary.search_acc.std }}
 				</el-descriptions-item>
 			</el-descriptions>
+
+			<el-table v-if="summary.tasks?.length" :data="summary.tasks" border size="small" style="margin-top: 12px">
+				<el-table-column prop="task_name" label="任务" min-width="160" show-overflow-tooltip />
+				<el-table-column prop="seed" label="Seed" width="70" align="center" />
+				<el-table-column prop="status" label="状态" width="90" align="center" />
+				<el-table-column label="搜索 acc" width="100" align="center">
+					<template #default="{ row }">{{ row.search_acc ?? '-' }}</template>
+				</el-table-column>
+				<el-table-column label="重训 acc" width="100" align="center">
+					<template #default="{ row }">{{ row.eval_acc ?? '-' }}</template>
+				</el-table-column>
+			</el-table>
 		</template>
 		<template #footer>
 			<el-button @click="visible = false">关闭</el-button>
+			<el-button
+				v-if="compareTaskIds.length >= 2"
+				type="success"
+				plain
+				@click="compareGroup"
+			>
+				整组对比 ({{ compareTaskIds.length }})
+			</el-button>
 			<el-button type="primary" plain :loading="submitting" @click="createOnly">仅创建</el-button>
 			<el-button type="primary" :loading="submitting" @click="createAndSubmit">创建并批量提交</el-button>
 		</template>
@@ -46,13 +66,13 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, reactive } from 'vue';
+import { computed, ref, reactive } from 'vue';
 import { ElMessage } from 'element-plus';
 import { GetAll as GetAlgorithms } from '../algorithm/api';
 import { GetAll as GetDatasets } from '../dataset/api';
 import { BatchSubmitExperiment, CreateExperiment, GetExperimentSummary } from './api';
 
-const emit = defineEmits<{ success: [] }>();
+const emit = defineEmits<{ success: []; closed: []; compare: [number[]] }>();
 
 const visible = ref(false);
 const submitting = ref(false);
@@ -67,6 +87,12 @@ const form = reactive({
 	dataset: null as number | null,
 	notes: '',
 });
+
+const compareTaskIds = computed(() =>
+	(summary.value?.tasks || [])
+		.map((row: { task_id?: number }) => row.task_id)
+		.filter((id: number | undefined): id is number => id != null && id > 0),
+);
 
 const parseSeeds = () =>
 	seedsText.value
@@ -91,6 +117,11 @@ const reset = () => {
 	seedsText.value = '1,2,3';
 };
 
+const onClose = () => {
+	reset();
+	emit('closed');
+};
+
 const open = async () => {
 	reset();
 	visible.value = true;
@@ -113,12 +144,19 @@ const buildPayload = () => {
 	};
 };
 
+const loadSummary = async (groupId: number) => {
+	const sumRes: any = await GetExperimentSummary(groupId);
+	summary.value = sumRes.data;
+};
+
 const createOnly = async () => {
 	submitting.value = true;
 	try {
 		const payload = buildPayload();
 		const res: any = await CreateExperiment(payload);
+		const groupId = res.data?.id;
 		ElMessage.success(res.msg || '实验组已创建');
+		if (groupId) await loadSummary(groupId);
 		emit('success');
 	} catch (e: any) {
 		ElMessage.error(e.message || '创建失败');
@@ -136,14 +174,22 @@ const createAndSubmit = async () => {
 		if (!groupId) throw new Error('创建实验组失败');
 		const submitRes: any = await BatchSubmitExperiment(groupId);
 		ElMessage.success(submitRes.msg || '已批量提交');
-		const sumRes: any = await GetExperimentSummary(groupId);
-		summary.value = sumRes.data;
+		await loadSummary(groupId);
 		emit('success');
 	} catch (e: any) {
 		ElMessage.error(e.message || '提交失败');
 	} finally {
 		submitting.value = false;
 	}
+};
+
+const compareGroup = () => {
+	if (compareTaskIds.value.length < 2) {
+		ElMessage.warning('至少需要 2 个任务才能对比');
+		return;
+	}
+	emit('compare', compareTaskIds.value);
+	visible.value = false;
 };
 
 defineExpose({ open });

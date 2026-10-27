@@ -537,7 +537,7 @@ onBeforeMount(() => {
 	// 监听布局配置开启 TagsView 共用，为了演示还原默认值
 	mittBus.on('openShareTagsView', () => {
 		if (getThemeConfig.value.isShareTagsView) {
-			router.push('/nasTask');
+			router.push('/nasDashboard');
 			state.tagsViewList = [];
 			state.tagsViewRoutesList.map((v: RouteItem) => {
 				if (v.meta?.isAffix && !v.meta.isHide) {
@@ -546,6 +546,16 @@ onBeforeMount(() => {
 				}
 			});
 		}
+	});
+	// NAS 弹层关闭后清理因 query 产生的残留标签 (如 ?action=create)
+	mittBus.on('onRemoveStaleTagsView', (payload: { path: string; url: string }) => {
+		if (getThemeConfig.value.isShareTagsView) return;
+		const idx = state.tagsViewList.findIndex((v: RouteItem) => v.url === payload.url);
+		if (idx < 0) return;
+		const item = state.tagsViewList[idx];
+		storesKeepALiveNames.delCachedView(item);
+		state.tagsViewList.splice(idx, 1);
+		addBrowserSetSession(state.tagsViewList);
 	});
 });
 // 页面卸载时
@@ -556,6 +566,7 @@ onUnmounted(() => {
 	mittBus.off('openOrCloseSortable', () => {});
 	// 取消监听布局配置开启 TagsView 共用
 	mittBus.off('openShareTagsView', () => {});
+	mittBus.off('onRemoveStaleTagsView', () => {});
 	// 取消窗口 resize 监听
 	window.removeEventListener('resize', onSortableResize);
 });

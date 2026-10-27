@@ -40,20 +40,11 @@
 				<el-tag size="small">epoch {{ cellEpoch }}</el-tag>
 			</div>
 			<p class="arch-hint">按离散化规则: 每个中间节点保留最强入边, 每条边取概率最高的候选算子。</p>
-			<div v-if="currentDiscrete" class="cell-grid">
-				<div v-for="kind in cellKinds" :key="kind.key" class="cell-card">
-					<h4>{{ kind.title }}</h4>
-					<ul>
-						<li v-for="n in groupGeneByNode(currentDiscrete[kind.key])" :key="n.node">
-							<span class="node-idx">节点 {{ n.node }}</span>
-							<span v-for="(e, i) in n.edges" :key="i" class="edge-chip">
-								{{ e.op }} ← {{ fromNodeLabel(e.from) }}
-							</span>
-						</li>
-					</ul>
-				</div>
-			</div>
-			<pre v-if="currentDiscrete" class="cell-text">{{ genotypePlainText(currentDiscrete) }}</pre>
+			<CellGraphView v-if="currentDiscrete" :genotype="currentDiscrete" />
+			<details v-if="currentDiscrete" class="cell-text-details">
+				<summary>查看 genotype 文本</summary>
+				<pre class="cell-text">{{ genotypePlainText(currentDiscrete) }}</pre>
+			</details>
 		</div>
 		<div v-show="heatView !== 'cell'" ref="heatChartRef" :style="{ height: heatView === 'edge' ? '420px' : '320px' }"></div>
 	</template>
@@ -62,7 +53,8 @@
 <script lang="ts" setup>
 import { ref, computed, watch, nextTick } from 'vue';
 import * as echarts from 'echarts';
-import { alphasToGenotype, fromNodeLabel, genotypePlainText, groupGeneByNode, hasDartsAlphaMetrics } from './arch';
+import { alphasToGenotype, genotypePlainText, hasDartsAlphaMetrics } from './arch';
+import CellGraphView from '../shared/CellGraphView.vue';
 
 const props = defineProps<{ metrics: any[] }>();
 
@@ -159,8 +151,8 @@ const renderHeatmap = () => {
 				title: { text: `${heatCell.value} 细胞 · 算子平均权重`, textStyle: { fontSize: 14 } },
 				tooltip: { trigger: 'axis', valueFormatter: (v: number) => `${(v * 100).toFixed(2)}%` },
 				legend: { type: 'scroll', bottom: 0 },
-				grid: { left: 56, right: 20, top: 46, bottom: 52 },
-				xAxis: { type: 'category', name: 'epoch', data: epochs },
+				grid: { left: 56, right: 48, top: 46, bottom: 52, containLabel: true },
+				xAxis: { type: 'category', name: '轮次', nameLocation: 'end', nameGap: 8, data: epochs },
 				yAxis: {
 					type: 'value',
 					name: '平均概率',
@@ -198,8 +190,8 @@ const renderHeatmap = () => {
 					return `epoch ${epochs[xi]}<br/>边 ${edgeLabels[yi]} → ${ops[v]}`;
 				},
 			},
-			grid: { left: 72, right: 20, top: 46, bottom: 96 },
-			xAxis: { type: 'category', name: 'epoch', data: epochs, splitArea: { show: true } },
+			grid: { left: 72, right: 48, top: 46, bottom: 96, containLabel: true },
+			xAxis: { type: 'category', name: '轮次', nameLocation: 'end', nameGap: 8, data: epochs, splitArea: { show: true } },
 			yAxis: { type: 'category', name: '边', data: edgeLabels, inverse: true },
 			visualMap: {
 				type: 'piecewise',
@@ -323,8 +315,19 @@ defineExpose({ hasAlphas, dispose, resize, refresh, getChartElement });
 	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 	font-size: 12px;
 }
+.cell-text-details {
+	margin-top: 12px;
+
+	summary {
+		cursor: pointer;
+		font-size: 12px;
+		color: #409eff;
+		margin-bottom: 8px;
+	}
+}
+
 .cell-text {
-	margin: 12px 0 0;
+	margin: 0;
 	padding: 10px 12px;
 	background: #fff;
 	border: 1px dashed #dcdfe6;

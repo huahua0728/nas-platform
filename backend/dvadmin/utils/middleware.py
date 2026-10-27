@@ -66,7 +66,10 @@ class ApiLoggingMiddleware(MiddlewareMixin):
             'request_browser': get_browser(request),
             'request_msg': request.session.get('request_msg'),
             'status': True if response.data.get('code') in [2000, ] else False,
-            'json_result': {"code": response.data.get('code'), "msg": response.data.get('msg')},
+            'json_result': json.dumps(
+                {"code": response.data.get('code'), "msg": response.data.get('msg')},
+                ensure_ascii=False,
+            ),
         }
         operation_log, creat = OperationLog.objects.update_or_create(defaults=info, id=log_id)
         if not operation_log.request_modular and settings.API_MODEL_MAP.get(request.request_path, None):

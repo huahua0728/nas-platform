@@ -30,17 +30,17 @@ RSPS_SEARCH_PARAMS_SCHEMA = {
         "default": "auto",
     },
     "max_batches": {
-        "label": "每轮最大batch数",
+        "label": "每轮最大批数",
         "type": "number",
         "min": 1,
         "placeholder": "留空=不限制(CPU快速验证用)",
     },
     "valid_max_batches": {
-        "label": "验证每步最大batch数",
+        "label": "验证每步最大批数",
         "type": "number",
         "min": 1,
-        "placeholder": "留空=与训练 max_batches 相同; 可单独限制采样验证耗时",
-        "helper": "仅限制预热 probe 与采样步在验证集上的 batch 数; 训练仍用 max_batches",
+        "placeholder": "留空=与每轮最大批数相同; 可单独限制采样验证耗时",
+        "helper": "仅限制预热 probe 与采样步在验证集上的批数; 训练仍用每轮最大批数",
     },
     "tensorboard": {
         "type": "boolean",
@@ -50,7 +50,7 @@ RSPS_SEARCH_PARAMS_SCHEMA = {
     },
     "celery_queue": {
         "type": "string",
-        "label": "Celery 队列",
+        "label": "队列",
         "default": "",
         "help": "留空走默认队列; GPU Worker 示例: nas_gpu",
     },
@@ -96,7 +96,7 @@ RSPS_RETRAIN_PARAMS_SCHEMA = {
         "default": "auto",
     },
     "max_batches": {
-        "label": "每轮最大batch数",
+        "label": "每轮最大批数",
         "type": "number",
         "min": 1,
         "placeholder": "留空=不限制(CPU快速验证用)",
@@ -115,7 +115,7 @@ RSPS_RETRAIN_PARAMS_SCHEMA = {
     },
     "celery_queue": {
         "type": "string",
-        "label": "Celery 队列",
+        "label": "队列",
         "default": "",
         "help": "留空走默认队列; GPU Worker 示例: nas_gpu",
     },

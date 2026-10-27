@@ -4,7 +4,7 @@
 			<div class="login-left-logo">
 				<img :src="siteLogo" />
 				<div class="login-left-logo-text">
-					<span>{{ getSystemConfig['login.site_title'] || getThemeConfig.globalViceTitle }}</span>
+					<span>{{ siteTitle }}</span>
 					<span class="login-left-logo-text-msg" style="margin-top: 5px;">{{
 						getSystemConfig['login.site_name'] || getThemeConfig.globalViceTitleMsg }}</span>
 				</div>
@@ -77,6 +77,7 @@ import logoMini from '/@/assets/logo-mini.svg';
 import loginMain from '/@/assets/login-main.svg';
 import loginBg from '/@/assets/login-bg.png';
 import { SystemConfigStore } from '/@/stores/systemConfig'
+import { formatSiteTitle } from '/@/utils/siteTitle';
 import { getBaseURL } from "/@/utils/baseUrl";
 // 引入组件
 const Account = defineAsyncComponent(() => import('/@/views/system/login/component/account.vue'));
@@ -117,6 +118,10 @@ const { systemConfig } = storeToRefs(systemConfigStore)
 const getSystemConfig = computed(() => {
 	return systemConfig.value
 })
+
+const siteTitle = computed(() =>
+	formatSiteTitle(getSystemConfig.value['login.site_title'], getThemeConfig.value.globalViceTitle),
+)
 
 const siteLogo = computed(() => {
 	if (!_.isEmpty(getSystemConfig.value['login.site_logo'])) {

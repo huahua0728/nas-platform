@@ -247,11 +247,215 @@ RE_PRESET_CATALOG = {
     "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
 }
 
+ENAS_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "controller_steps": 4,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "train_batches_per_step": 2,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "controller_steps": 12,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "train_batches_per_step": 4,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "controller_steps": 100,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "train_batches_per_step": 8,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 5 步(预热 1 + 控制器 4), CPU 数分钟跑通 ENAS 流程",
+        "demo": "总 14 步(预热 2 + 控制器 12), 小网络 CPU 可接受",
+        "paper": "总 125 步(预热 25 + 控制器 100), 接近论文规模; GPU 推荐",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+NASNET_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "num_episodes": 4,
+            "train_epochs_per_episode": 1,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "num_episodes": 12,
+            "train_epochs_per_episode": 1,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "num_episodes": 100,
+            "train_epochs_per_episode": 2,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "4 个 RL episode, 每 episode 1 epoch, CPU 数分钟跑通 NASNet 流程",
+        "demo": "12 个 episode, 小网络 CPU 可接受",
+        "paper": "100 个 episode × 2 epoch, 接近经典 RL-NAS 规模; GPU 推荐",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+AMOEBANET_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "population_size": 4,
+            "num_cycles": 4,
+            "tournament_size": 2,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "population_size": 8,
+            "num_cycles": 12,
+            "tournament_size": 3,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "population_size": 50,
+            "num_cycles": 100,
+            "tournament_size": 5,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 9 步(预热 1 + 种群 4 + 进化 4), 锦标赛 2, CPU 数分钟跑通 AmoebaNet",
+        "demo": "总 22 步(预热 2 + 种群 8 + 进化 12), 锦标赛 3, 小网络 CPU 可接受",
+        "paper": "总 175 步(预热 25 + 种群 50 + 进化 100), 锦标赛 5, GPU 推荐",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+MNASNET_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "controller_steps": 4,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "train_batches_per_step": 2,
+            "params_penalty": 0.5,
+            "flops_penalty": 0.5,
+            "target_params_m": 1.0,
+            "target_flops_m": 50.0,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "controller_steps": 12,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "train_batches_per_step": 4,
+            "params_penalty": 0.5,
+            "flops_penalty": 0.5,
+            "target_params_m": 1.0,
+            "target_flops_m": 50.0,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "controller_steps": 100,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "train_batches_per_step": 8,
+            "params_penalty": 0.5,
+            "flops_penalty": 0.5,
+            "target_params_m": 1.0,
+            "target_flops_m": 50.0,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 5 步(预热 1 + 控制器 4), 多目标 RL, CPU 数分钟跑通 MnasNet",
+        "demo": "总 14 步(预热 2 + 控制器 12), 精度-效率权衡, 小网络 CPU 可接受",
+        "paper": "总 125 步(预热 25 + 控制器 100), 接近论文规模; GPU 推荐",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
 _CODE_PRESET_CATALOGS = {
     "darts": DARTS_PRESET_CATALOG,
     "rsps": RSPS_PRESET_CATALOG,
     "snas": SNAS_PRESET_CATALOG,
     "re": RE_PRESET_CATALOG,
+    "enas": ENAS_PRESET_CATALOG,
+    "nasnet": NASNET_PRESET_CATALOG,
+    "amoebanet": AMOEBANET_PRESET_CATALOG,
+    "mnasnet": MNASNET_PRESET_CATALOG,
 }
 
 SNAS_SEARCH_MATCH_KEYS = [
@@ -317,6 +521,18 @@ def infer_search_preset(algorithm, params):
             "batch_size", "max_batches", "valid_max_batches",
         ]
         heavy_keys = ("population_size", "num_cycles")
+    elif caps.get("search_steps") == "warmup_plus_controller_steps":
+        match_keys = [
+            "warmup_epochs", "controller_steps", "init_channels", "layers",
+            "batch_size", "train_batches_per_step", "max_batches", "valid_max_batches",
+        ]
+        heavy_keys = ("controller_steps",)
+    elif caps.get("search_steps") == "num_episodes":
+        match_keys = [
+            "num_episodes", "train_epochs_per_episode", "init_channels", "layers",
+            "batch_size", "max_batches", "valid_max_batches",
+        ]
+        heavy_keys = ("num_episodes",)
     elif code == "snas":
         match_keys = SNAS_SEARCH_MATCH_KEYS
         heavy_keys = ("epochs",)

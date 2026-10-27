@@ -1413,14 +1413,40 @@ class NasSeedDemoTest(TestCase):
         self.assertIn("sample_history", task.result.result_payload or {})
 
 
+class DatasetMetaTest(SimpleTestCase):
+    def test_resolve_data_source_type(self):
+        from nas.datasets.meta import (
+            DATA_SOURCE_AUTO,
+            DATA_SOURCE_MANUAL_DOWNLOAD,
+            DATA_SOURCE_MANUAL_PATH,
+            resolve_data_source_type,
+        )
+
+        self.assertEqual(resolve_data_source_type("cifar10"), DATA_SOURCE_AUTO)
+        self.assertEqual(resolve_data_source_type("food101"), DATA_SOURCE_AUTO)
+        self.assertEqual(resolve_data_source_type("imagenet1k"), DATA_SOURCE_MANUAL_PATH)
+        self.assertEqual(resolve_data_source_type("imagenet10"), DATA_SOURCE_MANUAL_PATH)
+        self.assertEqual(resolve_data_source_type("imagefolder"), DATA_SOURCE_MANUAL_PATH)
+        self.assertEqual(resolve_data_source_type("imagefolder_custom"), DATA_SOURCE_MANUAL_PATH)
+        self.assertEqual(resolve_data_source_type("imagenet16_120"), DATA_SOURCE_MANUAL_DOWNLOAD)
+        self.assertEqual(resolve_data_source_type("stanford_cars"), DATA_SOURCE_MANUAL_DOWNLOAD)
+
+
 class DatasetsRegistryTest(SimpleTestCase):
     def test_builtin_datasets_registered(self):
         from nas.datasets import list_supported_datasets
 
         codes = list_supported_datasets()
-        self.assertIn("cifar10", codes)
-        self.assertIn("cifar100", codes)
-        self.assertIn("mnist", codes)
+        for code in (
+            "cifar10", "cifar100", "mnist",
+            "svhn", "fashion_mnist", "tiny_imagenet",
+            "stl10", "imagenet16_120",
+            "imagenet1k", "imagenet100", "imagenet10",
+            "food101", "oxford_pets", "dtd",
+            "stanford_cars", "fgvc_aircraft", "places365",
+            "emnist", "kmnist",
+        ):
+            self.assertIn(code, codes)
 
 
 class PresetCatalogTest(TestCase):
@@ -1612,7 +1638,28 @@ class NasApiActionTest(TestCase):
         viewset = NasTaskViewSet()
         response = viewset.active(self._request())
         self.assertEqual(response.status_code, 200)
-        self.assertIn("count", response.data["data"])
+        data = response.data["data"]
+        self.assertIn("count", data)
+        self.assertIn("ids", data)
+        self.assertIsInstance(data["ids"], list)
+        self.assertEqual(data["count"], len(data["ids"]))
+
+    def test_dashboard_action(self):
+        from nas.views import NasTaskViewSet
+
+        viewset = NasTaskViewSet()
+        response = viewset.dashboard(self._request())
+        self.assertEqual(response.status_code, 200)
+        data = response.data["data"]
+        self.assertIn("stats", data)
+        self.assertIn("recent_tasks", data)
+        stats = data["stats"]
+        for key in ("total", "running", "pending", "today_completed", "today_failed", "success_rate"):
+            self.assertIn(key, stats)
+        self.assertIsInstance(data["recent_tasks"], list)
+        self.assertIn("active_tasks", data)
+        self.assertIn("best_task", data)
+        self.assertIsInstance(data["active_tasks"], list)
 
     def test_worker_status_action(self):
         from nas.views import NasTaskViewSet
@@ -1699,6 +1746,140 @@ class ImageFolderDatasetTest(TestCase):
         self.assertIsNotNone(builder)
 
 
+class ImageNetLocalTest(SimpleTestCase):
+    """ImageNet-1k/100 路径校验与类别过滤(不依赖真实数据)"""
+
+    def test_validate_imagenet_requires_path_and_val(self):
+        from nas.models import NasDataset
+        from nas.validation import validate_dataset_ready
+
+        ds = NasDataset(code="imagenet1k", name="test", path="", task_type="classification")
+        err = validate_dataset_ready(ds)
+        self.assertIn("必须配置数据路径", err)
+
+    def test_filtered_imagefolder_limits_classes(self):
+        import tempfile
+        from pathlib import Path
+
+        from nas.datasets.imagenet import _FilteredImageFolder
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for cls in ("cls_a", "cls_b", "cls_c"):
+                class_dir = root / cls
+                class_dir.mkdir()
+                (class_dir / "img.jpg").write_bytes(b"\xff\xd8\xff")
+
+            dataset = _FilteredImageFolder(str(root), transform=None, num_classes=2)
+            self.assertEqual(dataset.classes, ["cls_a", "cls_b"])
+            self.assertEqual(len(dataset), 2)
+
+
+class ImageNet16LocalTest(SimpleTestCase):
+    """ImageNet16-120 路径解析与 Dataset 读取(不触发真实下载)"""
+
+    def test_resolve_imagenet16_root(self):
+        import tempfile
+        from pathlib import Path
+
+        from nas.datasets.imagenet16_120 import (
+            IMAGENET16_DIRNAME,
+            ImageNet16Dataset,
+            _has_imagenet16_files,
+            _resolve_imagenet16_root,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_root = root / IMAGENET16_DIRNAME
+            data_root.mkdir()
+            for name, _ in (
+                ("train_data_batch_1", None),
+                ("train_data_batch_2", None),
+                ("train_data_batch_3", None),
+                ("train_data_batch_4", None),
+                ("train_data_batch_5", None),
+                ("train_data_batch_6", None),
+                ("train_data_batch_7", None),
+                ("train_data_batch_8", None),
+                ("train_data_batch_9", None),
+                ("train_data_batch_10", None),
+                ("val_data", None),
+            ):
+                (data_root / name).write_bytes(b"stub")
+
+            self.assertTrue(_has_imagenet16_files(str(data_root)))
+            self.assertEqual(_resolve_imagenet16_root(str(root)), str(data_root))
+            self.assertEqual(_resolve_imagenet16_root(str(data_root)), str(data_root))
+
+    def test_imagenet16_dataset_filters_classes(self):
+        import pickle
+        import tempfile
+        from pathlib import Path
+
+        import numpy as np
+
+        from nas.datasets.imagenet16_120 import TRAIN_FILES, VAL_FILE, ImageNet16Dataset
+
+        payload = {
+            "data": np.zeros((4, 768), dtype=np.uint8),
+            "labels": [1, 2, 121, 3],
+        }
+        empty_payload = {
+            "data": np.zeros((0, 768), dtype=np.uint8),
+            "labels": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx, (name, _checksum) in enumerate(TRAIN_FILES):
+                content = payload if idx == 0 else empty_payload
+                with open(root / name, "wb") as fh:
+                    pickle.dump(content, fh)
+            with open(root / VAL_FILE[0], "wb") as fh:
+                pickle.dump(empty_payload, fh)
+
+            dataset = ImageNet16Dataset(str(root), True, transform=None, num_classes=120)
+            self.assertEqual(len(dataset), 3)
+            self.assertEqual(dataset[0][1], 0)
+            self.assertEqual(dataset[2][1], 2)
+
+
+class TinyImageNetLocalTest(SimpleTestCase):
+    """Tiny ImageNet 本地目录整理(不触发网络下载)"""
+
+    def test_val_sorted_and_flat_train_layout(self):
+        import tempfile
+        from pathlib import Path
+
+        from nas.datasets.tiny_imagenet import (
+            TINY_IMAGENET_DIRNAME,
+            VAL_SORTED_DIRNAME,
+            _class_imagefolder,
+            _ensure_tiny_imagenet_ready,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_root = root / TINY_IMAGENET_DIRNAME
+            train_dir = data_root / "train" / "n00000001" / "images"
+            val_images = data_root / "val" / "images"
+            train_dir.mkdir(parents=True)
+            val_images.mkdir(parents=True)
+            (train_dir / "a.jpeg").write_bytes(b"\xff\xd8\xff")
+            (val_images / "b.jpeg").write_bytes(b"\xff\xd8\xff")
+            (data_root / "val" / "val_annotations.txt").write_text(
+                "b.jpeg\tn00000001\n", encoding="utf-8",
+            )
+
+            _, resolved_train, val_sorted = _ensure_tiny_imagenet_ready(str(root))
+            self.assertTrue(Path(resolved_train).is_dir())
+            self.assertTrue((Path(val_sorted) / "n00000001" / "b.jpeg").exists())
+
+            dataset = _class_imagefolder(resolved_train, transform=None)
+            self.assertEqual(len(dataset), 1)
+            self.assertEqual(dataset.classes, ["n00000001"])
+
+
 class NasCliActionsTest(TestCase):
     """CLI 共用动作: 创建任务 / 提交搜索"""
 
@@ -1756,6 +1937,33 @@ class ParetoAnalysisTest(TestCase):
             {"task_id": 3, "eval_best_acc": 85.0, "params_m": 2.0, "flops_m": 20.0},
         ]
         data = compute_pareto_frontier(points)
+        self.assertIn(1, data["pareto_ids"])
+        self.assertIn(2, data["pareto_ids"])
+        self.assertNotIn(3, data["pareto_ids"])
+
+    def test_pareto_min_cost_acc_not_raw_acc(self):
+        """若误将准确率当最小化, 会选出低精度点; 100/acc 应保留高精度非支配解"""
+        from nas.analysis.pareto import acc_min_cost, compute_pareto_frontier
+
+        self.assertLess(acc_min_cost(99.0), acc_min_cost(22.0))
+        points = [
+            {"task_id": 1, "eval_best_acc": 22.0, "params_m": 0.04, "flops_m": 1.0},
+            {"task_id": 2, "eval_best_acc": 99.0, "params_m": 0.19, "flops_m": 2.0},
+            {"task_id": 3, "eval_best_acc": 62.0, "params_m": 0.38, "flops_m": 3.0},
+            {"task_id": 4, "eval_best_acc": 78.0, "params_m": 0.42, "flops_m": 4.0},
+        ]
+        data = compute_pareto_frontier(points, objectives=("acc", "params"))
+        self.assertEqual(set(data["pareto_ids"]), {1, 2, 3, 4})
+
+    def test_pareto_2d_params_chart_objectives(self):
+        from nas.analysis.pareto import compute_pareto_frontier
+
+        points = [
+            {"task_id": 1, "eval_best_acc": 90.0, "params_m": 1.0, "flops_m": 100.0},
+            {"task_id": 2, "eval_best_acc": 88.0, "params_m": 0.5, "flops_m": 5.0},
+            {"task_id": 3, "eval_best_acc": 85.0, "params_m": 2.0, "flops_m": 20.0},
+        ]
+        data = compute_pareto_frontier(points, objectives=("acc", "params"))
         self.assertIn(1, data["pareto_ids"])
         self.assertIn(2, data["pareto_ids"])
         self.assertNotIn(3, data["pareto_ids"])
@@ -1877,6 +2085,20 @@ class OperationLogLegacyTest(SimpleTestCase):
         )
         task = SimpleNamespace(id=2, task_name="rsps-quick")
         self.assertEqual(infer_summary(log, task=task), '更新任务「rsps-quick」')
+
+    def test_infer_error_msg_from_python_dict_string(self):
+        from dvadmin.system.operation_log_legacy import format_error_msg, infer_error_msg
+
+        raw = "{'code': 400, 'msg': '无可用架构数据, 无法生成架构图'}"
+        self.assertEqual(format_error_msg(raw), "无可用架构数据, 无法生成架构图")
+        log = SimpleNamespace(status=False, error_msg=None, json_result=raw)
+        self.assertEqual(infer_error_msg(log), "无可用架构数据, 无法生成架构图")
+
+    def test_infer_error_msg_prefers_plain_text(self):
+        from dvadmin.system.operation_log_legacy import infer_error_msg
+
+        log = SimpleNamespace(status=False, error_msg="任务不存在", json_result="{'code': 400, 'msg': 'other'}")
+        self.assertEqual(infer_error_msg(log), "任务不存在")
 
 
 class RunnerBaseTest(TestCase):

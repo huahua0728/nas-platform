@@ -8,8 +8,8 @@ import {
 	CreateCrudOptionsProps,
 	CreateCrudOptionsRet,
 } from '@fast-crud/fast-crud';
-import { ElMessage, ElMessageBox } from 'element-plus';
 import { taskSupportsRetrain } from './capabilities';
+import { cancelTask, canCancelTask, canSubmitTask, submitTask } from './taskActions';
 
 // 任务状态字典
 export const statusDict = [
@@ -28,7 +28,12 @@ export const phaseDict = [
 
 export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOptionsProps): CreateCrudOptionsRet {
 	const pageRequest = async (query: UserPageQuery) => {
-		return await api.GetList(query);
+		const params = { ...query } as Record<string, any>;
+		if (params.algorithm_code) {
+			params['algorithm__code'] = params.algorithm_code;
+			delete params.algorithm_code;
+		}
+		return await api.GetList(params);
 	};
 	const delRequest = async ({ row }: DelReq) => {
 		return await api.DelObj(row.id);
@@ -43,48 +48,22 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 			pagination: {
 				show: true,
 			},
+			search: {
+				show: false,
+			},
 			actionbar: {
 				buttons: {
 					add: { show: false },
-					create: {
-						text: '创建NAS任务',
-						type: 'primary',
-						//@ts-ignore
-						click: () => context!.openCreate(),
-					},
-					compare: {
-						text: '结果对比',
-						type: 'success',
-						//@ts-ignore
-						click: () => context!.openCompare(),
-					},
-					experiment: {
-						text: '实验组',
-						type: 'warning',
-						//@ts-ignore
-						click: () => context!.openExperiment(),
-					},
-					refresh: {
-						text: '刷新',
-						//@ts-ignore
-						click: () => crudExpose!.doRefresh(),
-					},
-					recover: {
-						text: '恢复僵尸任务',
-						type: 'text',
-						tooltip: { placement: 'top', content: '服务异常重启后, 将心跳超时的运行中任务标记为失败, 便于重新提交' },
-						//@ts-ignore
-						click: async () => {
-							const res: any = await api.RecoverTasks();
-							ElMessage.success(res.msg || '恢复完成');
-							crudExpose!.doRefresh();
-						},
-					},
+					create: { show: false },
+					compare: { show: false },
+					experiment: { show: false },
+					refresh: { show: false },
+					recover: { show: false },
 				},
 			},
 			rowHandle: {
 				fixed: 'right',
-				width: 400,
+				width: 230,
 				buttons: {
 					view: { show: false },
 					edit: { show: false },
@@ -96,16 +75,10 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 						text: '提交',
 						type: 'text',
 						tooltip: { placement: 'top', content: '提交执行该任务' },
-						// 失败/已取消可重提; 排队但从未入队(无celery_task_id)也可提交
-						show: compute(
-							(ctx: any) =>
-								['failed', 'cancelled'].includes(ctx.row.status) ||
-								(ctx.row.status === 'pending' && !ctx.row.celery_task_id),
-						),
+						show: compute((ctx: any) => canSubmitTask(ctx.row)),
 						//@ts-ignore
 						click: async (ctx: any) => {
-							await api.SubmitTask(ctx.row.id);
-							ElMessage.success('任务已提交执行');
+							await submitTask(ctx.row);
 							crudExpose!.doRefresh();
 						},
 					},
@@ -117,19 +90,10 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 							content:
 								'取消排队或运行中的任务; 排队中会从队列撤回。运行中任务无法立即中断 GPU 计算, 将在下一检查点(约数 batch)停止。',
 						},
-						show: compute((ctx: any) => ['pending', 'running'].includes(ctx.row.status)),
+						show: compute((ctx: any) => canCancelTask(ctx.row)),
 						//@ts-ignore
 						click: async (ctx: any) => {
-							const queued = ctx.row.status === 'pending';
-							await ElMessageBox.confirm(
-								queued
-									? '确定取消提交吗? 任务将从队列撤回, 不会开始训练。'
-									: '确定要取消该任务吗? 运行中的训练无法立即中断, 将在下一检查点停止(通常数秒内)。',
-								'提示',
-								{ type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' },
-							);
-							await api.CancelTask(ctx.row.id);
-							ElMessage.success(queued ? '已取消提交' : '任务已取消');
+							await cancelTask(ctx.row);
 							crudExpose!.doRefresh();
 						},
 					},
@@ -192,13 +156,13 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 				},
 				task_name: {
 					title: '任务名称',
-					search: { show: true, component: { props: { clearable: true }, placeholder: '输入名称模糊搜索' } },
+					search: { show: false },
 					column: { minWidth: 150 },
 					form: { show: false },
 				},
 				algorithm_code: {
 					title: '算法',
-					search: { show: true },
+					search: { show: false },
 					type: 'dict-select',
 					dict: dict({
 						getData: async () => {
@@ -229,7 +193,7 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 				},
 				status: {
 					title: '状态',
-					search: { show: true },
+					search: { show: false },
 					type: 'dict-select',
 					dict: dict({ data: statusDict }),
 					column: { minWidth: 90, align: 'center' },

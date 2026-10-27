@@ -2,8 +2,10 @@
 """
 NAS算法平台-路由
 """
+from django.urls import path
 from rest_framework import routers
 
+from nas.stream import nas_task_stream
 from nas.views import (
     NasAlgorithmViewSet,
     NasDatasetViewSet,
@@ -21,5 +23,7 @@ nas_url.register(r"task", NasTaskViewSet)
 nas_url.register(r"metric", NasMetricViewSet)
 nas_url.register(r"result", NasResultViewSet)
 
-urlpatterns = []
+urlpatterns = [
+    path("task/stream/", nas_task_stream, name="nas-task-stream"),
+]
 urlpatterns += nas_url.urls

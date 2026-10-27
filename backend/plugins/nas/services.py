@@ -21,8 +21,9 @@ logger = logging.getLogger(__name__)
 
 # 心跳超时时间(分钟): 训练循环每5个batch上报一次心跳, 10分钟足够覆盖单轮评估耗时
 NAS_HEARTBEAT_TIMEOUT = getattr(settings, "NAS_HEARTBEAT_TIMEOUT", 10)
-# Worker已不在跑、但库里仍是running: 心跳超过该分钟数即标失败(比整轮心跳超时更短)
-NAS_ORPHAN_TIMEOUT = getattr(settings, "NAS_ORPHAN_TIMEOUT", 2)
+# Worker已不在跑、但库里仍是running: 心跳超过该分钟数即标失败。
+# 须大于单步搜索(预热/RL)可能的无心跳时长(CPU 上常>2min), 且小于 NAS_HEARTBEAT_TIMEOUT。
+NAS_ORPHAN_TIMEOUT = getattr(settings, "NAS_ORPHAN_TIMEOUT", 8)
 CELERY_WORKER_CMD = "celery -A application worker -l info --pool=solo --concurrency=1"
 
 

@@ -344,10 +344,75 @@ class NasTaskViewSet(CustomModelViewSet):
         })
 
     @action(methods=["get"], detail=False)
+    def dashboard(self, request):
+        """工作台概览: 任务统计 + 最近任务列表"""
+        today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        qs = NasTask.objects.all()
+        finished_qs = qs.filter(status__in=("success", "failed"))
+        finished_count = finished_qs.count()
+        success_count = finished_qs.filter(status="success").count()
+        stats = {
+            "total": qs.count(),
+            "running": qs.filter(status="running").count(),
+            "pending": qs.filter(status="pending").count(),
+            "today_completed": qs.filter(status="success", finished_time__gte=today_start).count(),
+            "today_failed": qs.filter(status="failed", finished_time__gte=today_start).count(),
+            "success_rate": round(success_count / finished_count * 100, 1) if finished_count else None,
+        }
+        recent_qs = (
+            qs.select_related("algorithm", "dataset")
+            .prefetch_related("result")
+            .order_by("-create_datetime")[:8]
+        )
+        recent_tasks = NasTaskSerializer(recent_qs, many=True, context={"request": request}).data
+        active_qs = (
+            qs.filter(status__in=("pending", "running"))
+            .select_related("algorithm", "dataset")
+            .prefetch_related("result")
+            .order_by("-create_datetime")[:6]
+        )
+        active_tasks = NasTaskSerializer(active_qs, many=True, context={"request": request}).data
+        best_task = None
+        success_qs = (
+            qs.filter(status="success")
+            .select_related("algorithm", "dataset")
+            .prefetch_related("result")
+            .order_by("-finished_time")[:100]
+        )
+
+        def _task_score(task):
+            result = getattr(task, "result", None)
+            if result and result.eval_best_acc is not None:
+                return (2, float(result.eval_best_acc))
+            if result and result.best_acc is not None:
+                return (1, float(result.best_acc))
+            return (0, -1.0)
+
+        best_obj = None
+        best_score = (0, -1.0)
+        for task in success_qs:
+            score = _task_score(task)
+            if score > best_score:
+                best_obj = task
+                best_score = score
+        if best_obj and best_score[0] > 0:
+            best_task = NasTaskSerializer(best_obj, context={"request": request}).data
+        return DetailResponse(
+            data={
+                "stats": stats,
+                "recent_tasks": recent_tasks,
+                "active_tasks": active_tasks,
+                "best_task": best_task,
+            }
+        )
+
+    @action(methods=["get"], detail=False)
     def active(self, request):
-        """活动任务计数(排队中+运行中): 供前端判断是否需要自动刷新列表"""
-        count = NasTask.objects.filter(status__in=["pending", "running"]).count()
-        return DetailResponse(data={"count": count})
+        """活动任务(排队中+运行中)计数与 id 列表: 供前端按行增量更新列表"""
+        ids = list(
+            NasTask.objects.filter(status__in=["pending", "running"]).values_list("id", flat=True)
+        )
+        return DetailResponse(data={"count": len(ids), "ids": ids})
 
     @action(methods=["get"], detail=False)
     def worker_status(self, request):
@@ -412,7 +477,7 @@ class NasTaskViewSet(CustomModelViewSet):
     @action(methods=["post"], detail=False)
     def pareto_compare(self, request):
         """
-        多任务 Pareto 前沿(Acc↑ Params↓ FLOPs↓)
+        多任务 Pareto 前沿(最小化 100/acc, params, flops)
         入参: task_ids: [1,2,3]
         """
         raw_ids = request.data.get("task_ids") or []

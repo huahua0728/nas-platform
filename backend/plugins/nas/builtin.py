@@ -20,7 +20,11 @@ BUILTIN_DATASETS = (
         "num_classes": 10,
         "image_size": 28,
         "status": True,
-        "description": "10类手写数字, 28×28。路径留空时首次训练自动下载。",
+        "description": (
+            "经典手写数字分类基准, 28×28 单通道灰度, 10 类 (0-9), "
+            "训练 6 万 / 测试 1 万张。路径留空自动下载。"
+            "常用于 DARTS/RSPS/SNAS/RE 等 NAS 算法的快速验证与 CPU 调试。"
+        ),
     },
 )
 

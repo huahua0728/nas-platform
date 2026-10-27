@@ -10,7 +10,7 @@ nas/
 ├── views.py           # REST API
 ├── services.py        # Celery/线程调度、心跳、日志、健康检查
 ├── algorithms/        # 算法实现 + protocol/registry/capabilities/runner_base 契约
-├── datasets/          # 公共数据集加载(cifar10/cifar100/mnist)
+├── datasets/          # 公共数据集加载(cifar10/.../imagenet1k/places365/stanford_cars/emnist 等)
 ├── export.py          # 结果 ZIP 导出
 ├── audit.py           # 操作审计
 ├── reproducibility.py # 环境快照
@@ -26,7 +26,7 @@ nas/
 
 - 运行时按 `NasAlgorithm.entry` 加载 runner（`algorithms/registry.py`）
 - 重训/架构图等 UI 由 runner 是否实现 `run_retrain` / `render_artifacts` 自动推断，无需在算法管理手工配置
-- 内置算法: **DARTS** · **RSPS** · **SNAS** · **RE** (`algorithms/darts|rsps|snas|re/`)
+- 内置算法: **DARTS** · **RSPS** · **SNAS** · **RE** · **ENAS** · **NASNet** · **AmoebaNet** · **MnasNet** (`algorithms/darts|rsps|snas|re|enas|nasnet|amoebanet|mnasnet/`)
 
 ## 常用命令
 

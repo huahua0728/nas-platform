@@ -1,10 +1,28 @@
 import * as api from './api';
+import { DATA_SOURCE_DICT } from './dataSource';
 import { dict, UserPageQuery, AddReq, DelReq, EditReq, CreateCrudOptionsProps, CreateCrudOptionsRet } from '@fast-crud/fast-crud';
 import { ElMessageBox } from 'element-plus';
+import { truncateCellColumn } from '../shared/tableTruncateColumn';
 
 export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProps): CreateCrudOptionsRet {
 	const pageRequest = async (query: UserPageQuery) => {
-		return await api.GetList(query);
+		const params = { ...query } as Record<string, any>;
+		const dataSourceType = params.data_source_type;
+		if (params.keyword) {
+			params.search = params.keyword;
+			delete params.keyword;
+		}
+		delete params.data_source_type;
+
+		if (dataSourceType) {
+			const res: any = await api.GetList({ ...params, page: 1, limit: 999 });
+			const rows = (res.data || []).filter((row: any) => row.data_source_type === dataSourceType);
+			const page = Number(params.page) || 1;
+			const limit = Number(params.limit) || 20;
+			const start = (page - 1) * limit;
+			return { ...res, data: rows.slice(start, start + limit), total: rows.length };
+		}
+		return await api.GetList(params);
 	};
 	const editRequest = async ({ form, row }: EditReq) => {
 		form.id = row.id;
@@ -20,6 +38,9 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 	return {
 		crudOptions: {
 			request: { pageRequest, addRequest, editRequest, delRequest },
+			search: {
+				show: false,
+			},
 			table: {
 				remove: {
 					confirmTitle: '确认删除',
@@ -60,19 +81,40 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				},
 				name: {
 					title: '数据集名称',
-					search: { show: true, component: { props: { clearable: true }, placeholder: '输入名称模糊搜索' } },
-					column: { minWidth: 120 },
+					search: { show: false },
+					column: {
+						minWidth: 140,
+						slot: true,
+					},
 					form: { rules: [{ required: true, message: '数据集名称必填' }] },
+				},
+				data_source_type: {
+					title: '数据来源',
+					type: 'dict-select',
+					dict: dict({ data: [...DATA_SOURCE_DICT] }),
+					column: { minWidth: 118, align: 'center' },
+					form: { show: false },
+					addForm: { show: false },
+					viewForm: {
+						show: true,
+						component: { props: { disabled: true } },
+						helper: '根据数据集标识自动判定, 创建后不可修改',
+					},
+					editForm: {
+						show: true,
+						component: { props: { disabled: true } },
+						helper: '根据数据集标识自动判定, 不可手动修改',
+					},
 				},
 				code: {
 					title: '数据集标识',
-					search: { show: true, component: { props: { clearable: true }, placeholder: '输入标识模糊搜索' } },
+					search: { show: false },
 					column: { minWidth: 110 },
 					form: { rules: [{ required: true, message: '数据集标识必填' }] },
 				},
 				task_type: {
 					title: '任务类型',
-					search: { show: true },
+					search: { show: false },
 					type: 'dict-select',
 					dict: dict({
 						data: [
@@ -90,7 +132,7 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 					column: { minWidth: 200, showOverflowTooltip: true },
 					form: {
 						helper:
-							'内置集(CIFAR/MNIST)留空自动下载; ImageFolder 必填 path, 目录含 train/<类名>/ 与 test/<类名>/',
+							'CIFAR/MNIST/EMNIST/KMNIST/STL-10/Food-101/Aircraft/Places365 等留空自动下载; ImageNet16-120/1k/100/10 必填 path; ImageFolder 必填 path',
 					},
 				},
 				num_classes: {
@@ -107,7 +149,7 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				},
 				status: {
 					title: '状态',
-					search: { show: true },
+					search: { show: false },
 					type: 'dict-switch',
 					dict: dict({
 						data: [
@@ -121,8 +163,21 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 				description: {
 					title: '描述',
 					type: 'textarea',
-					column: { minWidth: 180, showOverflowTooltip: true },
-					form: { component: { props: { rows: 2 } } },
+					column: truncateCellColumn({
+						width: 180,
+						lines: 2,
+						getText: (row) => row.description || '',
+					}),
+					form: {
+						col: { span: 24 },
+						component: {
+							props: {
+								rows: 5,
+								autosize: { minRows: 5, maxRows: 10 },
+								style: { fontSize: '14px', lineHeight: '1.6' },
+							},
+						},
+					},
 				},
 			},
 		},
