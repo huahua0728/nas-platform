@@ -45,15 +45,15 @@
 				<el-table-column prop="task_name" label="任务名称" min-width="150" show-overflow-tooltip />
 				<el-table-column prop="algorithm_name" label="算法" width="110" align="center" />
 				<el-table-column prop="dataset_name" label="数据集" width="110" align="center" />
-				<el-table-column label="搜索准确率(%)" width="140" align="center">
-					<template #default="{ row }">
-						<span :class="bestClass(row, 'best_acc')">
-							<span v-if="isBest(row, 'best_acc')" class="best-icon">★</span>
-							{{ row.result?.best_acc ?? '-' }}
-						</span>
-						<div class="col-hint">超网验证</div>
-					</template>
-				</el-table-column>
+			<el-table-column label="搜索最优值" width="140" align="center">
+				<template #default="{ row }">
+					<span :class="bestClass(row, 'best_acc')">
+						<span v-if="isBest(row, 'best_acc')" class="best-icon">★</span>
+						{{ row.result?.best_acc ?? '-' }}
+					</span>
+					<div class="col-hint">{{ isZeroCostRow(row) ? '代理分数(非精度)' : '超网验证(%)' }}</div>
+				</template>
+			</el-table-column>
 				<el-table-column label="重训准确率(%)" width="140" align="center">
 					<template #default="{ row }">
 						<template v-if="hasRetrain(row)">
@@ -96,7 +96,7 @@
 			<template v-if="paretoChartPoints.length >= 2">
 				<el-divider content-position="left">Pareto 前沿 (绿色=非支配解, 主结论用重训测试准确率)</el-divider>
 				<p class="hint">
-					横轴为参数量或计算量(越小越好), 纵轴为准确率(越大越好)。非支配判定在内部将准确率转为 100/acc 后与参数量/FLOPs 一并最小化; 灰色为被支配的搜索候选(不连线), 绿色为非支配解; 未重训任务使用搜索验证准确率。
+					横轴为参数量或计算量(越小越好), 纵轴为准确率(越大越好)。非支配判定在内部将准确率转为 100/acc 后与参数量/FLOPs 一并最小化; 灰色为被支配的搜索候选(不连线), 绿色为非支配解; 未重训任务使用搜索验证准确率(零成本代理分数非精度, 未重训不参与)。
 				</p>
 				<div class="pareto-grid">
 					<div ref="paretoParamsRef" class="pareto-chart" />
@@ -132,9 +132,9 @@
 			<el-divider content-position="left">{{ chartPhaseTitle }} · 验证损失</el-divider>
 			<div ref="lossChartRef" class="curve-chart"></div>
 
-			<template v-if="chartPhase === 'search' && sampleCompareRows.length">
-				<el-divider content-position="left">采样架构对比 (RSPS 等)</el-divider>
-				<p class="hint">各任务采样步验证精度; 点击柱子查看 genotype(详情页有更完整交互)。</p>
+		<template v-if="chartPhase === 'search' && sampleCompareRows.length">
+			<el-divider content-position="left">采样架构对比 (RSPS / 零成本代理等)</el-divider>
+			<p class="hint">各任务采样步验证精度(零成本代理任务为代理分数, 非精度); 点击柱子查看 genotype(详情页有更完整交互)。</p>
 				<div class="sample-grid">
 					<div v-for="row in sampleCompareRows" :key="row.id" class="sample-card">
 						<div class="arch-title">{{ row.task_name }}</div>
@@ -177,7 +177,7 @@ import { GetList, GetMetrics, GetResult } from './api';
 import { getTaskCapabilities, hasFeature } from './capabilities';
 import { buildCompareParetoCandidates } from './compareParetoPoints';
 import { computeParetoFrontier, splitParetoScatterSeries } from './pareto';
-import { extractSamplePoints } from './sampleMetrics';
+import { extractSamplePoints, isZeroCostRow } from './sampleMetrics';
 import { buildCompareConclusions, buildCompareSummaryText } from './compareReport';
 import { buildParallelAxes, buildParallelSeries, hasParallelData } from './compareParallelCoords';
 import CellGraphView from '../shared/CellGraphView.vue';
@@ -225,21 +225,32 @@ const conclusions = computed(() => buildCompareConclusions(rows.value));
 const showParallelCoords = computed(() => hasParallelData(rows.value));
 
 const chartRows = computed(() => {
-	if (!chartTopOnly.value || rows.value.length <= 3) return rows.value;
+	// 搜索阶段零成本代理分数与精度不同量纲, 不叠加进准确率曲线(见下方采样架构对比)
+	let pool = rows.value;
+	if (chartPhase.value === 'search') pool = pool.filter((r) => !isZeroCostRow(r));
+	if (!chartTopOnly.value || pool.length <= 3) return pool;
 	const score = (r: CompareRow) => {
 		if (chartPhase.value === 'retrain') return r.result?.eval_best_acc ?? -1;
 		return r.result?.best_acc ?? -1;
 	};
-	return [...rows.value].sort((a, b) => score(b) - score(a)).slice(0, 3);
+	return [...pool].sort((a, b) => score(b) - score(a)).slice(0, 3);
 });
 
 const hasRspsSearchRows = computed(() =>
 	rows.value.some((r) => hasFeature(getTaskCapabilities(r), 'sample_metrics', r.algorithm_code)),
 );
 
+const hasZeroCostRows = computed(() => rows.value.some((r) => isZeroCostRow(r)));
 const rspsSearchHint = computed(() => {
-	if (chartPhase.value !== 'search' || !hasRspsSearchRows.value) return '';
-	return 'RSPS 等采样搜索: 预热步含训练/验证, 采样步仅验证; 横轴为搜索步数, 非严格轮次。';
+	if (chartPhase.value !== 'search') return '';
+	const parts: string[] = [];
+	if (hasRspsSearchRows.value) {
+		parts.push('RSPS 等采样搜索: 预热步含训练/验证, 采样步仅验证; 横轴为搜索步数, 非严格轮次。');
+	}
+	if (hasZeroCostRows.value) {
+		parts.push('零成本代理任务(SynFlow/NASWOT/SNIP/GraSP)搜索值为代理分数(非精度), 不参与准确率曲线叠加与最优高亮, 见下方采样架构对比; 重训后可参与精度对比。');
+	}
+	return parts.join(' ');
 });
 
 const sampleCompareRows = computed(() =>
@@ -265,8 +276,11 @@ const rowGenotype = (row: CompareRow) => row.result?.genotype || null;
 const hasRetrain = (row: any) => row.result?.eval_best_acc != null;
 
 // 判断某行某指标是否为参与对比中的最优值; 准确率取最大, 参数量/FLOPs取最小; 未重训不参与重训列高亮
+// 零成本代理分数与精度不同量纲, 不参与搜索最优值高亮
 const isBest = (row: any, key: string) => {
-	const vals = rows.value.map((r) => r.result?.[key]).filter((v) => v != null);
+	if (key === 'best_acc' && isZeroCostRow(row)) return false;
+	const pool = key === 'best_acc' ? rows.value.filter((r) => !isZeroCostRow(r)) : rows.value;
+	const vals = pool.map((r) => r.result?.[key]).filter((v) => v != null);
 	if (!vals.length || row.result?.[key] == null) return false;
 	const best = HIGHER_BETTER.has(key) ? Math.max(...vals) : Math.min(...vals);
 	return row.result[key] === best;
@@ -517,6 +531,7 @@ const renderSampleCharts = () => {
 		const chart = echarts.init(el);
 		sampleCharts.set(row.id, chart);
 		const labelInterval = points.length > 20 ? Math.max(0, Math.ceil(points.length / 16) - 1) : 0;
+		const zeroCost = isZeroCostRow(row);
 		chart.setOption({
 			tooltip: { trigger: 'axis' },
 			grid: sampleChartGrid,
@@ -530,7 +545,7 @@ const renderSampleCharts = () => {
 			},
 			yAxis: {
 				type: 'value',
-				name: '验证准确率(%)',
+				name: zeroCost ? '代理分数' : '验证准确率(%)',
 				nameLocation: 'end',
 				nameGap: 12,
 			},

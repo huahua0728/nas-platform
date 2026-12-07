@@ -41,8 +41,10 @@
 			/>
 			<div class="nas-task-card__metrics">
 				<div class="nas-task-card__metric">
-					<div class="label">搜索 acc</div>
-					<div class="value">{{ row.search_acc != null ? `${row.search_acc}%` : '-' }}</div>
+					<div class="label">{{ isZeroCostTask(row) ? '搜索代理分数' : '搜索 acc' }}</div>
+					<div class="value">
+						{{ row.search_acc != null ? `${row.search_acc}${isZeroCostTask(row) ? '' : '%'}` : '-' }}
+					</div>
 				</div>
 				<div class="nas-task-card__metric">
 					<div class="label">重训 acc</div>
@@ -69,6 +71,7 @@ import TruncateTooltip from '../shared/TruncateTooltip.vue';
 import TaskPhaseProgress from '../shared/TaskPhaseProgress.vue';
 import { canCancelTask, canSubmitTask } from './taskActions';
 import { taskSupportsRetrain } from './capabilities';
+import { isZeroCostTask } from './sampleMetrics';
 import type { NasTask } from './types';
 
 defineProps<{ rows: NasTask[] }>();

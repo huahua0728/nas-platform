@@ -39,6 +39,7 @@ function searchCostLabel(algorithm: any): string {
 	if (presets.includes('demo')) return SEARCH_COST_BY_PRESET.demo;
 	if (presets.includes('paper')) return SEARCH_COST_BY_PRESET.paper;
 	const category = algorithm.category || '';
+	if (category === 'zero_cost') return '极低 (零成本代理)';
 	if (category === 'evolutionary') return '高 (进化搜索)';
 	if (category === 'reinforcement') return '高 (强化学习)';
 	return '中';

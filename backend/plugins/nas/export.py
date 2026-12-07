@@ -136,7 +136,11 @@ def build_task_export_zip(task):
         "retrain_params": task.retrain_params,
         "env_snapshot": env_snapshot,
         "metrics_note": {
-            "search_acc": "超网验证集准确率, 偏乐观, 不对账用",
+            "search_acc": (
+                "零成本代理分数(非精度), 仅用于架构排序, 不对账用"
+                if result and result.is_zero_cost_score
+                else "超网验证集准确率, 偏乐观, 不对账用"
+            ),
             "retrain_acc": "派生网络在官方测试集上的准确率, 主结论",
             "params_flops": "派生网络口径, 不含辅助头, 一次前向",
         },

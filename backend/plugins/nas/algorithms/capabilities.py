@@ -39,6 +39,26 @@ SEARCH_STEPS_MODES = {
         "fields": ["num_episodes"],
         "defaults": {"num_episodes": 20},
     },
+    "num_samples": {
+        "fields": ["num_samples"],
+        "defaults": {"num_samples": 20},
+    },
+    "warmup_plus_iterations": {
+        "fields": ["warmup_epochs", "num_iterations"],
+        "defaults": {"warmup_epochs": 2, "num_iterations": 30},
+    },
+    "warmup_plus_bo_iterations": {
+        "fields": ["warmup_epochs", "num_iterations"],
+        "defaults": {"warmup_epochs": 2, "num_iterations": 20},
+    },
+    "warmup_init_iterations": {
+        "fields": ["warmup_epochs", "num_init", "num_iterations"],
+        "defaults": {"warmup_epochs": 2, "num_init": 8, "num_iterations": 20},
+    },
+    "warmup_population_generations": {
+        "fields": ["warmup_epochs", "population_size", "num_generations"],
+        "defaults": {"warmup_epochs": 2, "population_size": 10, "num_generations": 20},
+    },
 }
 
 # DARTS 完整能力(迁移回填与文档参考)
@@ -129,6 +149,101 @@ MNASNET_CAPABILITIES = {
     "baseline_peers": ["enas"],
 }
 
+RANDOM_SEARCH_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_plus_samples",
+    "search_steps_fields": ["warmup_epochs", "num_samples"],
+    "baseline_peers": ["rsps"],
+}
+
+LOCAL_SEARCH_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_plus_iterations",
+    "search_steps_fields": ["warmup_epochs", "num_iterations"],
+    "baseline_peers": ["random_search"],
+}
+
+GA_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_population_generations",
+    "search_steps_fields": ["warmup_epochs", "population_size", "num_generations"],
+    "baseline_peers": ["re"],
+}
+
+NSGA2_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics", "pareto_front"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_population_generations",
+    "search_steps_fields": ["warmup_epochs", "population_size", "num_generations"],
+    "baseline_peers": ["genetic_algorithm"],
+}
+
+MOEAD_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics", "pareto_front"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_population_generations",
+    "search_steps_fields": ["warmup_epochs", "population_size", "num_generations"],
+    "baseline_peers": ["nsga2"],
+}
+
+# GP-BO: 高斯过程代理 + EI 采集; 总步数 = warmup_epochs + num_iterations
+GP_BO_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_plus_bo_iterations",
+    "search_steps_fields": ["warmup_epochs", "num_iterations"],
+    "baseline_peers": ["random_search"],
+}
+
+# BANANAS: 神经预测器集成 + 变异采集优化; 总步数 = warmup_epochs + num_init + num_iterations
+BANANAS_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_init_iterations",
+    "search_steps_fields": ["warmup_epochs", "num_init", "num_iterations"],
+    "baseline_peers": ["npenas"],
+}
+
+# NPENAS: 预测器引导进化; 总步数 = warmup_epochs + population_size + num_generations
+NPENAS_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "warmup_population_cycles",
+    "search_steps_fields": ["warmup_epochs", "population_size", "num_generations"],
+    "baseline_peers": ["bananas"],
+}
+
+# 零成本代理(SynFlow/NASWOT/SNIP/GraSP): 无需训练, 总步数 = num_samples;
+# 代理分数非精度, 不与精度类算法做 baseline 对比
+ZERO_COST_CAPABILITIES = {
+    "phases": ["search", "retrain"],
+    "features": ["training_curves", "arch_viz", "presets", "sample_metrics"],
+    "presets": ["quick", "demo", "paper"],
+    "result_type": "genotype",
+    "search_steps": "num_samples",
+    "search_steps_fields": ["num_samples"],
+    "baseline_peers": [],
+}
+
 _CODE_CAPABILITY_TEMPLATES = {
     "darts": DARTS_CAPABILITIES,
     "rsps": RSPS_CAPABILITIES,
@@ -138,6 +253,18 @@ _CODE_CAPABILITY_TEMPLATES = {
     "nasnet": NASNET_CAPABILITIES,
     "amoebanet": AMOEBANET_CAPABILITIES,
     "mnasnet": MNASNET_CAPABILITIES,
+    "random_search": RANDOM_SEARCH_CAPABILITIES,
+    "local_search": LOCAL_SEARCH_CAPABILITIES,
+    "genetic_algorithm": GA_CAPABILITIES,
+    "nsga2": NSGA2_CAPABILITIES,
+    "moead": MOEAD_CAPABILITIES,
+    "gp_bo": GP_BO_CAPABILITIES,
+    "bananas": BANANAS_CAPABILITIES,
+    "npenas": NPENAS_CAPABILITIES,
+    "synflow": ZERO_COST_CAPABILITIES,
+    "naswot": ZERO_COST_CAPABILITIES,
+    "snip": ZERO_COST_CAPABILITIES,
+    "grasp": ZERO_COST_CAPABILITIES,
 }
 
 
@@ -215,6 +342,20 @@ def get_effective_capabilities(algorithm):
         return normalize_capabilities(AMOEBANET_CAPABILITIES)
     if code == "mnasnet":
         return normalize_capabilities(MNASNET_CAPABILITIES)
+    if code == "random_search":
+        return normalize_capabilities(RANDOM_SEARCH_CAPABILITIES)
+    if code == "local_search":
+        return normalize_capabilities(LOCAL_SEARCH_CAPABILITIES)
+    if code == "genetic_algorithm":
+        return normalize_capabilities(GA_CAPABILITIES)
+    if code == "nsga2":
+        return normalize_capabilities(NSGA2_CAPABILITIES)
+    if code == "moead":
+        return normalize_capabilities(MOEAD_CAPABILITIES)
+
+    template = _CODE_CAPABILITY_TEMPLATES.get(code)
+    if template:
+        return normalize_capabilities(template)
 
     phases = ["search"]
     features = ["training_curves"]

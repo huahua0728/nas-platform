@@ -1,0 +1,23 @@
+{
+  "algorithm": "enas",
+  "dataset": "cifar10",
+  "task_name": "ENAS-CIFAR-10",
+  "search_params": {
+    "warmup_epochs": 7,
+    "controller_steps": 79,
+    "init_channels": 11,
+    "layers": 7,
+    "batch_size": 64,
+    "train_batches_per_step": 8,
+    "max_batches": 24,
+    "valid_max_batches": 12,
+    "learning_rate": 0.025,
+    "controller_lr": 0.00035,
+    "baseline_decay": 0.95,
+    "device": "auto",
+    "seed": 42,
+    "num_workers": 0,
+    "tensorboard": true,
+    "celery_queue": ""
+  }
+}

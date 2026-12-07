@@ -9,6 +9,7 @@ import {
 	CreateCrudOptionsRet,
 } from '@fast-crud/fast-crud';
 import { taskSupportsRetrain } from './capabilities';
+import { isZeroCostTask } from './sampleMetrics';
 import { cancelTask, canCancelTask, canSubmitTask, submitTask } from './taskActions';
 
 // 任务状态字典
@@ -146,12 +147,13 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 						align: 'center',
 						width: '70px',
 						columnSetDisabled: true,
-						formatter: (context) => {
-							let index = context.index ?? 1;
-							let pagination = crudExpose!.crudBinding.value.pagination;
-							// @ts-ignore
-							return ((pagination.currentPage ?? 1) - 1) * pagination.pageSize + index + 1;
-						},
+					formatter: (context) => {
+						let index = context.index ?? 0;
+						let pagination = crudExpose!.crudBinding.value.pagination;
+						// 列表按创建时间倒序展示, 序号按创建时间正序编号: 最早创建的任务为 1
+						// @ts-ignore
+						return (pagination.total ?? 0) - (((pagination.currentPage ?? 1) - 1) * pagination.pageSize + index);
+					},
 					},
 				},
 				task_name: {
@@ -221,16 +223,21 @@ export const createCrudOptions = function ({ crudExpose, context }: CreateCrudOp
 					},
 					form: { show: false },
 				},
-				search_acc: {
-					title: '搜索acc(%)',
-					type: 'text',
-					column: {
-						minWidth: 110,
-						align: 'center',
-						formatter: (context) => (context.row.search_acc != null ? context.row.search_acc : '-'),
+			search_acc: {
+				title: '搜索acc(%)',
+				type: 'text',
+				column: {
+					minWidth: 110,
+					align: 'center',
+					formatter: (context) => {
+						const row = context.row;
+						if (row.search_acc == null) return '-';
+						// 零成本代理分数非精度, 标注避免被误读为百分比
+						return isZeroCostTask(row) ? `${row.search_acc} (代理分数)` : row.search_acc;
 					},
-					form: { show: false },
 				},
+				form: { show: false },
+			},
 				eval_acc: {
 					title: '重训acc(%)',
 					type: 'text',

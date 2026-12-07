@@ -17,8 +17,11 @@ class NasAlgorithm(CoreModel):
     CATEGORY_CHOICES = (
         ("differentiable", "可微分搜索"),
         ("evolutionary", "进化搜索"),
+        ("bayesian", "贝叶斯优化"),
+        ("predictor", "预测器搜索"),
         ("one_shot", "一次性/超网"),
         ("reinforcement", "强化学习"),
+        ("zero_cost", "零成本代理"),
         ("other", "其他"),
     )
 
@@ -244,6 +247,12 @@ class NasResult(CoreModel):
     flops_m = models.FloatField(null=True, blank=True, verbose_name="计算量(MFLOPs)")
     model_path = models.CharField(max_length=500, null=True, blank=True, verbose_name="模型文件路径")
     arch_image = models.CharField(max_length=500, null=True, blank=True, verbose_name="架构可视化图片路径")
+
+    @property
+    def is_zero_cost_score(self):
+        """零成本代理结果: best_acc 存的是代理分数(非精度), 以 result_payload.score_name 为标识"""
+        payload = self.result_payload if isinstance(self.result_payload, dict) else {}
+        return bool(payload.get("score_name"))
 
     class Meta:
         db_table = table_prefix + "nas_result"

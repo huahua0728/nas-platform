@@ -1,4 +1,5 @@
 import { extractMultiObjectiveSearchPoints } from './multiObjectiveSearchPoints';
+import { isZeroCostResult } from './sampleMetrics';
 import type { ParetoPoint } from './pareto';
 
 export type CompareParetoRow = {
@@ -10,6 +11,7 @@ export type CompareParetoRow = {
 		best_acc?: number | null;
 		params_m?: number | null;
 		flops_m?: number | null;
+		result_payload?: { score_name?: string } | null;
 	} | null;
 };
 
@@ -27,13 +29,16 @@ export function buildCompareParetoCandidates(rows: CompareParetoRow[]): ParetoPo
 			});
 		}
 		if (!row.result) continue;
+		// 零成本代理的 best_acc 是代理分数(非精度), 不能当准确率参与 Pareto; 仅重训后可参与
+		const zeroCost = isZeroCostResult(row.result);
+		if (zeroCost && row.result.eval_best_acc == null) continue;
 		if (row.result.eval_best_acc == null && row.result.best_acc == null) continue;
 		out.push({
 			id: row.id,
 			task_id: row.id,
 			task_name: `${row.task_name} (汇总)`,
 			eval_best_acc: row.result.eval_best_acc,
-			best_acc: row.result.best_acc,
+			best_acc: zeroCost ? null : row.result.best_acc,
 			params_m: row.result.params_m,
 			flops_m: row.result.flops_m,
 		});

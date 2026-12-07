@@ -34,8 +34,8 @@ def train_genotype_batches(
             break
         if max_batches and step >= max_batches:
             break
-        if callbacks and step % 5 == 0:
-            if callbacks.is_cancelled():
+        if callbacks:
+            if step % 5 == 0 and callbacks.is_cancelled():
                 raise TaskCancelled("任务已被取消")
             if hasattr(callbacks, "heartbeat"):
                 callbacks.heartbeat()

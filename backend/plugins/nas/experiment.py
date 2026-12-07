@@ -95,21 +95,26 @@ def summarize_experiment_group(group):
     params_list = []
     flops_list = []
     per_task = []
+    has_zero_cost = False
 
     for task in tasks:
         result = getattr(task, "result", None)
+        # 零成本代理的 best_acc 是代理分数(非精度), 单独标记且不并入精度统计
+        zero_cost = bool(result and result.is_zero_cost_score)
+        has_zero_cost = has_zero_cost or zero_cost
         row = {
             "task_id": task.id,
             "task_name": task.task_name,
             "seed": task.seed,
             "status": task.status,
             "search_acc": result.best_acc if result else None,
+            "search_acc_is_proxy": zero_cost,
             "eval_acc": result.eval_best_acc if result else None,
             "params_m": result.params_m if result else None,
             "flops_m": result.flops_m if result else None,
         }
         per_task.append(row)
-        if result and result.best_acc is not None:
+        if result and result.best_acc is not None and not zero_cost:
             search_accs.append(float(result.best_acc))
         if result and result.eval_best_acc is not None:
             eval_accs.append(float(result.eval_best_acc))
@@ -140,6 +145,7 @@ def summarize_experiment_group(group):
         "task_count": tasks.count(),
         "status_counts": status_counts,
         "search_acc": _stats(search_accs),
+        "search_acc_is_proxy": has_zero_cost,
         "eval_acc": _stats(eval_accs),
         "params_m": _stats(params_list),
         "flops_m": _stats(flops_list),

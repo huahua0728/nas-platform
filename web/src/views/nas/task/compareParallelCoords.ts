@@ -1,5 +1,6 @@
 /** 对比页平行坐标图: 从任务参数与结果中提取维度 */
 
+import { isZeroCostResult } from './sampleMetrics';
 import type { NasResult, NasTask } from './types';
 
 export type CompareParallelRow = NasTask & {
@@ -42,6 +43,8 @@ const isNumeric = (v: unknown): v is number => {
 };
 
 const readValue = (row: CompareParallelRow, axis: ParallelAxisDef): number | null => {
+	// 零成本代理的 best_acc 是代理分数, 与精度不同量纲, 不参与搜索acc轴
+	if (axis.key === 'best_acc' && isZeroCostResult(row.result)) return null;
 	const raw = axis.source === 'param' ? row.params?.[axis.key] : row.result?.[axis.key as keyof NasResult];
 	return isNumeric(raw) ? Number(raw) : null;
 };

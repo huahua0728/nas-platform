@@ -14,16 +14,53 @@ import time
 from datetime import timedelta
 
 from django.conf import settings
-from django.db.models import Q
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
-# 心跳超时时间(分钟): 训练循环每5个batch上报一次心跳, 10分钟足够覆盖单轮评估耗时
+# 心跳超时下限(分钟): 长轮次任务会按 params 动态放大, 见 resolve_task_heartbeat_timeout_minutes
 NAS_HEARTBEAT_TIMEOUT = getattr(settings, "NAS_HEARTBEAT_TIMEOUT", 10)
-# Worker已不在跑、但库里仍是running: 心跳超过该分钟数即标失败。
-# 须大于单步搜索(预热/RL)可能的无心跳时长(CPU 上常>2min), 且小于 NAS_HEARTBEAT_TIMEOUT。
+# Worker已不在跑、但库里仍是running: 心跳超过该分钟数即标失败(须小于单任务动态心跳超时)。
 NAS_ORPHAN_TIMEOUT = getattr(settings, "NAS_ORPHAN_TIMEOUT", 8)
+NAS_HEARTBEAT_TIMEOUT_MAX = getattr(settings, "NAS_HEARTBEAT_TIMEOUT_MAX", 120)
+
+
+def _int_param(params, key, default=0):
+    raw = (params or {}).get(key)
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def resolve_task_heartbeat_timeout_minutes(task, *, phase=None):
+    """
+    按单轮训练规模估算心跳超时(分钟), 避免 CPU 上大 batch/大网络单 epoch 被僵尸恢复误杀。
+    """
+    base = int(NAS_HEARTBEAT_TIMEOUT)
+    params = dict(task.params or {})
+    active_phase = phase or task.current_phase or "search"
+    if active_phase == "retrain":
+        params.update(task.retrain_params or {})
+    mb = _int_param(params, "max_batches", 0)
+    vb = _int_param(params, "valid_max_batches", mb if mb else 0)
+    tb = max(_int_param(params, "train_batches_per_step", 4), 1)
+    layers = max(_int_param(params, "layers", 4), 2)
+    if mb <= 0 and vb <= 0:
+        per_epoch_min = 45
+    else:
+        batch_cost_s = 6 + max(0, layers - 4)
+        est_sec = (mb + vb + tb) * batch_cost_s * 2.5
+        per_epoch_min = max(12, int(est_sec / 60) + 3)
+    return min(int(NAS_HEARTBEAT_TIMEOUT_MAX), max(base, per_epoch_min))
+
+
+def resolve_task_orphan_timeout_minutes(task):
+    """孤儿任务判定阈值: 略小于动态心跳超时, 且不低于 NAS_ORPHAN_TIMEOUT"""
+    hb = resolve_task_heartbeat_timeout_minutes(task)
+    return max(int(NAS_ORPHAN_TIMEOUT), hb - 2)
 CELERY_WORKER_CMD = "celery -A application worker -l info --pool=solo --concurrency=1"
 
 
@@ -195,10 +232,14 @@ def recover_orphan_running_tasks():
     busy = _celery_busy_ids()
     if busy is None:
         return 0
-    threshold = timezone.now() - timedelta(minutes=NAS_ORPHAN_TIMEOUT)
-    orphans = list(
-        NasTask.objects.filter(status="running", last_heartbeat_time__lt=threshold)
-    )
+    now = timezone.now()
+    orphans = list(NasTask.objects.filter(status="running"))
+    orphans = [
+        task for task in orphans
+        if (task.last_heartbeat_time or task.started_time)
+        and (task.last_heartbeat_time or task.started_time)
+        < now - timedelta(minutes=resolve_task_orphan_timeout_minutes(task))
+    ]
     ids = []
     for task in orphans:
         if task.celery_task_id and str(task.celery_task_id) in busy:
@@ -370,17 +411,26 @@ def recover_zombie_tasks():
     """
     from nas.models import NasTask
 
-    threshold = timezone.now() - timedelta(minutes=NAS_HEARTBEAT_TIMEOUT)
-    zombies = NasTask.objects.filter(status="running").filter(
-        Q(last_heartbeat_time__lt=threshold)
-        | Q(last_heartbeat_time__isnull=True, started_time__isnull=False, started_time__lt=threshold)
-    )
-    count = zombies.update(
-        status="failed",
-        error_msg=f"任务心跳超时{NAS_HEARTBEAT_TIMEOUT}分钟(服务可能重启或进程异常退出), 已自动标记失败, 可重新提交。"
-        f"请确认 Worker 使用: {CELERY_WORKER_CMD}",
-        finished_time=timezone.now(),
-    )
+    now = timezone.now()
+    running = NasTask.objects.filter(status="running")
+    count = 0
+    for task in running:
+        timeout_min = resolve_task_heartbeat_timeout_minutes(task)
+        threshold = now - timedelta(minutes=timeout_min)
+        hb = task.last_heartbeat_time
+        if hb is None:
+            hb = task.started_time
+        if hb is None or hb >= threshold:
+            continue
+        updated = NasTask.objects.filter(id=task.id, status="running").update(
+            status="failed",
+            error_msg=(
+                f"任务心跳超时{timeout_min}分钟(服务可能重启或进程异常退出), 已自动标记失败, 可重新提交。"
+                f"请确认 Worker 使用: {CELERY_WORKER_CMD}"
+            ),
+            finished_time=now,
+        )
+        count += updated
     if count:
         logger.info("NAS僵尸任务恢复: 已标记 %s 个超时任务为失败", count)
     return count

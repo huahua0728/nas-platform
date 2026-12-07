@@ -49,8 +49,8 @@
 						</el-descriptions>
 						<div v-if="result" class="overview-kpi">
 							<div class="kpi-item">
-								<div class="kpi-label">搜索最优 acc</div>
-								<div class="kpi-value">{{ result.best_acc ?? '-' }}%</div>
+								<div class="kpi-label">{{ isZeroCostSearch ? '搜索最优代理分数' : '搜索最优 acc' }}</div>
+								<div class="kpi-value">{{ result.best_acc ?? '-' }}{{ isZeroCostSearch ? '' : '%' }}</div>
 							</div>
 							<div class="kpi-item">
 								<div class="kpi-label">重训测试 acc</div>
@@ -96,20 +96,20 @@
 						/>
 						<el-empty v-show="!phaseMetrics.length" description="暂无训练指标" :image-size="60" />
 						<div v-show="phaseMetrics.length" class="chart-panel">
-							<div ref="lossChartRef" style="height: 260px"></div>
+							<div v-show="!isZeroCostSearchPhase" ref="lossChartRef" style="height: 260px"></div>
 							<div ref="accChartRef" style="height: 260px"></div>
 						</div>
 					</el-tab-pane>
 
 					<el-tab-pane label="架构分析" name="arch">
 						<el-alert
-							v-if="showSampleMetrics && !showArchEvolution"
+							v-if="showSampleMetrics && !showArchEvolution && archAnalysisAlert"
 							type="info"
 							:closable="false"
 							show-icon
 							class="chart-hint"
-							title="本算法使用随机采样搜索, 无 alpha 架构演化"
-							description="请查看下方「采样架构评估」柱状图了解各候选架构精度。"
+							:title="archAnalysisAlert.title"
+							:description="archAnalysisAlert.description"
 						/>
 						<DartsArchEvolution v-if="showArchEvolution" ref="archEvolutionRef" :metrics="metrics" />
 						<MultiObjectiveParetoChart
@@ -122,6 +122,7 @@
 							:metrics="metrics"
 							:result="result"
 							:show-sample-metrics="showSampleMetrics"
+							:viz-mode="sampleSearchVizMode"
 						/>
 						<BaselineCompare ref="baselineCompareRef" :task-id="task?.id" />
 						<el-empty
@@ -142,8 +143,11 @@
 						/>
 						<el-empty v-if="!result" description="暂无结果(任务完成后生成)" :image-size="60" />
 						<el-descriptions v-else :column="2" border>
-							<el-descriptions-item label="搜索最优准确率">{{ result.best_acc }}%</el-descriptions-item>
-							<el-descriptions-item label="搜索最优轮次">{{ result.best_epoch }}</el-descriptions-item>
+							<el-descriptions-item :label="isZeroCostSearch ? '搜索最优代理分数' : '搜索最优准确率'">
+								{{ result.best_acc }}{{ isZeroCostSearch ? '' : '%' }}
+								<span v-if="isZeroCostSearch" class="stat-hint">代理分数非精度, 最终性能以重训为准</span>
+							</el-descriptions-item>
+							<el-descriptions-item :label="isZeroCostSearch ? '搜索最优步次' : '搜索最优轮次'">{{ result.best_epoch }}</el-descriptions-item>
 							<el-descriptions-item label="重训最优准确率">
 								<template v-if="result.eval_best_acc != null">{{ result.eval_best_acc }}%</template>
 								<span v-else style="color: #909399">未重训</span>
@@ -213,7 +217,7 @@ import CellGraphView from '../shared/CellGraphView.vue';
 import { hasDartsAlphaMetrics } from './arch';
 import { getTaskCapabilities, hasFeature, hasPresets, taskSupportsRetrain } from './capabilities';
 import { ensureTaskNotifyPermission, notifyTaskFinishedIfNeeded } from '../shared/taskNotify';
-import { metricHasProbeValAcc } from './sampleMetrics';
+import { metricHasProbeValAcc, getArchAnalysisAlert, resolveSampleSearchVizMode, isZeroCostResult } from './sampleMetrics';
 import { buildParamDisplayList } from './paramDisplay';
 import { getPresetLabels, inferSearchPreset, retrainParamsFromSearch } from './presets';
 import type { NasMetric, NasResult, NasTask } from './types';
@@ -303,6 +307,10 @@ const searchPreset = computed(() =>
 );
 const searchPresetLabel = computed(() => getPresetLabels(undefined, algorithmCode.value)[searchPreset.value] || searchPreset.value);
 const showSampleMetrics = computed(() => hasFeature(algoCaps.value, 'sample_metrics', algorithmCode.value));
+const sampleSearchVizMode = computed(() => resolveSampleSearchVizMode(algoCaps.value, algorithmCode.value));
+const archAnalysisAlert = computed(() =>
+	showSampleMetrics.value ? getArchAnalysisAlert(sampleSearchVizMode.value) : null,
+);
 const showMultiObjectivePareto = computed(() => hasMultiObjectiveSearchPoints(metrics.value));
 const showArchEvolution = computed(
 	() =>
@@ -310,10 +318,25 @@ const showArchEvolution = computed(
 		hasDartsAlphaMetrics(metrics.value).length > 0,
 );
 const isSampleSearchPhase = computed(() => showSampleMetrics.value && activePhase.value === 'search');
+// 零成本代理: best_acc/val_acc 存的是代理分数(非精度), 展示时不得带 %
+const isZeroCostSearch = computed(
+	() => sampleSearchVizMode.value === 'zero_cost' || isZeroCostResult(result.value),
+);
+const isZeroCostSearchPhase = computed(() => isZeroCostSearch.value && activePhase.value === 'search');
 const sampleSearchChartHint = computed(() => {
 	if (!isSampleSearchPhase.value) return '';
 	const hasProbe = phaseMetrics.value.some((m) => metricHasProbeValAcc(m));
 	const probeNote = hasProbe ? '预热步验证准确率为随机 probe 架构估计, 非固定架构, 仅供参考。' : '';
+	const mode = sampleSearchVizMode.value;
+	if (mode === 'zero_cost') {
+		return '架构搜索: 零成本代理无需训练, 每步记录的是代理分数(非精度), 纵轴为分数而非百分比; 最终性能请看「重训评估」阶段。';
+	}
+	if (mode === 'rl_controller' || mode === 'rl_episode') {
+		return `架构搜索: 预热阶段有训练/验证曲线; 控制器阶段每步会训练共享权重并验证子架构, 训练曲线照常记录。${probeNote}重训评估每轮均有完整训练指标。`;
+	}
+	if (mode === 'evolution') {
+		return `架构搜索: 预热有训练曲线; 初始种群与进化轮次主要在验证集评估候选架构。${probeNote}重训评估每轮均有完整训练指标。`;
+	}
 	return `架构搜索: 预热阶段有训练损失/准确率; 采样阶段仅在验证集评估随机架构, 故无训练曲线。${probeNote}重训评估每轮均有完整训练指标。`;
 });
 const showTrainSeriesInChart = computed(() => {
@@ -401,8 +424,7 @@ const renderArch = async () => {
 };
 
 const renderCharts = () => {
-	if (!lossChartRef.value || !accChartRef.value || !phaseMetrics.value.length) return;
-	lossChart = ensureChart(lossChartRef.value, lossChart);
+	if (!accChartRef.value || !phaseMetrics.value.length) return;
 	accChart = ensureChart(accChartRef.value, accChart);
 	const data = phaseMetrics.value;
 	const epochs = data.map((m) => m.epoch);
@@ -410,18 +432,12 @@ const renderCharts = () => {
 	const xName = isSampleSearchPhase.value ? '步' : '轮次';
 	const chartGrid = { left: 50, right: 48, top: 50, bottom: 30, containLabel: true };
 	const xAxisBase = { type: 'category' as const, nameLocation: 'end' as const, nameGap: 8, data: epochs };
-	const lossLegend = showTrainSeriesInChart.value ? ['训练损失', '验证损失'] : ['验证损失'];
-	const accLegend = showTrainSeriesInChart.value ? ['训练准确率', '验证准确率'] : ['验证准确率'];
-	const lossSeries: echarts.SeriesOption[] = [];
+	// 零成本代理搜索不产生损失指标, 隐藏损失曲线; val_acc 实为代理分数, 纵轴不带 %
+	const proxyMode = isZeroCostSearchPhase.value;
+	const accMetricName = proxyMode ? '代理分数' : '验证准确率';
+	const accLegend = showTrainSeriesInChart.value ? ['训练准确率', accMetricName] : [accMetricName];
 	const accSeries: echarts.SeriesOption[] = [];
 	if (showTrainSeriesInChart.value) {
-		lossSeries.push({
-			name: '训练损失',
-			type: 'line',
-			smooth: true,
-			connectNulls: false,
-			data: data.map((m) => m.train_loss),
-		});
 		accSeries.push({
 			name: '训练准确率',
 			type: 'line',
@@ -430,14 +446,8 @@ const renderCharts = () => {
 			data: data.map((m) => m.train_acc),
 		});
 	}
-	lossSeries.push({
-		name: '验证损失',
-		type: 'line',
-		smooth: true,
-		data: data.map((m) => m.val_loss),
-	});
 	accSeries.push({
-		name: '验证准确率',
+		name: accMetricName,
 		type: 'line',
 		smooth: true,
 		data: data.map((m) => ({
@@ -446,26 +456,49 @@ const renderCharts = () => {
 			symbolSize: metricHasProbeValAcc(m) ? 10 : 4,
 		})),
 	});
-	lossChart.setOption(
-		{
-			title: { text: '损失曲线' + (phases.value.length > 1 ? suffix : ''), textStyle: { fontSize: 14 } },
-			tooltip: { trigger: 'axis' },
-			legend: { data: lossLegend },
-			grid: chartGrid,
-			xAxis: { ...xAxisBase, name: xName },
-			yAxis: { type: 'value', name: '损失' },
-			series: lossSeries,
-		},
-		{ notMerge: true },
-	);
+	if (!proxyMode && lossChartRef.value) {
+		lossChart = ensureChart(lossChartRef.value, lossChart);
+		const lossLegend = showTrainSeriesInChart.value ? ['训练损失', '验证损失'] : ['验证损失'];
+		const lossSeries: echarts.SeriesOption[] = [];
+		if (showTrainSeriesInChart.value) {
+			lossSeries.push({
+				name: '训练损失',
+				type: 'line',
+				smooth: true,
+				connectNulls: false,
+				data: data.map((m) => m.train_loss),
+			});
+		}
+		lossSeries.push({
+			name: '验证损失',
+			type: 'line',
+			smooth: true,
+			data: data.map((m) => m.val_loss),
+		});
+		lossChart.setOption(
+			{
+				title: { text: '损失曲线' + (phases.value.length > 1 ? suffix : ''), textStyle: { fontSize: 14 } },
+				tooltip: { trigger: 'axis' },
+				legend: { data: lossLegend },
+				grid: chartGrid,
+				xAxis: { ...xAxisBase, name: xName },
+				yAxis: { type: 'value', name: '损失' },
+				series: lossSeries,
+			},
+			{ notMerge: true },
+		);
+	}
 	accChart.setOption(
 		{
-			title: { text: '准确率曲线' + (phases.value.length > 1 ? suffix : ''), textStyle: { fontSize: 14 } },
+			title: {
+				text: (proxyMode ? '代理分数曲线' : '准确率曲线') + (phases.value.length > 1 ? suffix : ''),
+				textStyle: { fontSize: 14 },
+			},
 			tooltip: { trigger: 'axis' },
 			legend: { data: accLegend },
 			grid: chartGrid,
 			xAxis: { ...xAxisBase, name: xName },
-			yAxis: { type: 'value', name: '准确率(%)' },
+			yAxis: { type: 'value', name: proxyMode ? '代理分数' : '准确率(%)' },
 			series: accSeries,
 		},
 		{ notMerge: true },

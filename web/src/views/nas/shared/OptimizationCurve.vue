@@ -1,10 +1,10 @@
 <template>
 	<div v-if="hasData" class="optimization-curve">
 		<div class="optimization-curve__head">
-			<div class="optimization-curve__title">搜索优化曲线</div>
+			<div class="optimization-curve__title">{{ isZeroCost ? '搜索优化曲线(代理分数, 非精度)' : '搜索优化曲线' }}</div>
 			<div v-if="bestAcc != null" class="optimization-curve__best">
-				当前最优 <strong>{{ bestAcc }}%</strong>
-				<span v-if="bestEpoch != null"> · epoch {{ bestEpoch }}</span>
+				当前最优 <strong>{{ bestAcc }}{{ isZeroCost ? '' : '%' }}</strong>
+				<span v-if="bestEpoch != null"> · {{ isZeroCost ? '步' : 'epoch' }} {{ bestEpoch }}</span>
 			</div>
 		</div>
 		<div ref="chartRef" class="optimization-curve__chart" :style="{ height }" />
@@ -15,6 +15,7 @@
 import { ref, computed, watch, onBeforeUnmount, onMounted, nextTick } from 'vue';
 import * as echarts from 'echarts';
 import type { NasMetric } from '../task/types';
+import { isZeroCostMetric } from '../task/sampleMetrics';
 
 const props = withDefaults(
 	defineProps<{
@@ -76,6 +77,10 @@ const seriesData = computed(() => buildSeries(props.metrics));
 const hasData = computed(() => seriesData.value.epochs.length > 0);
 const bestAcc = computed(() => seriesData.value.bestAcc);
 const bestEpoch = computed(() => seriesData.value.bestEpoch);
+// 零成本代理的 val_acc 是代理分数(可达数千), 不能按百分比展示
+const isZeroCost = computed(() => (props.metrics || []).some(isZeroCostMetric));
+const valueSuffix = computed(() => (isZeroCost.value ? '' : '%'));
+const metricName = computed(() => (isZeroCost.value ? '代理分数' : '验证准确率'));
 
 const render = async () => {
 	await nextTick();
@@ -87,7 +92,7 @@ const render = async () => {
 	const markPoint =
 		be != null && ba != null
 			? {
-					data: [{ name: '当前最优', coord: [String(be), ba], value: `${ba}%` }],
+					data: [{ name: '当前最优', coord: [String(be), ba], value: `${ba}${valueSuffix.value}` }],
 					symbol: 'pin',
 					symbolSize: 42,
 					label: { formatter: '{c}', fontSize: 11 },
@@ -103,18 +108,18 @@ const render = async () => {
 					const epoch = items[0]?.axisValue ?? '';
 					const lines = [`轮次/步: ${epoch}`];
 					for (const p of items) {
-						if (p.value != null) lines.push(`${p.seriesName}: ${p.value}%`);
+						if (p.value != null) lines.push(`${p.seriesName}: ${p.value}${valueSuffix.value}`);
 					}
 					return lines.join('<br/>');
 				},
 			},
-			legend: { data: ['验证准确率', '累计最优'], bottom: 0 },
-			grid: { left: 48, right: 24, top: 24, bottom: 40, containLabel: true },
-			xAxis: { type: 'category', name: '轮次/步', data: epochs.map(String), boundaryGap: false },
-			yAxis: { type: 'value', name: '准确率(%)', scale: true },
+			legend: { data: [metricName.value, '累计最优'], bottom: 0 },
+			grid: { left: 60, right: 40, top: 40, bottom: 40, containLabel: true },
+			xAxis: { type: 'category', name: isZeroCost.value ? '步' : '轮', nameLocation: 'end', nameGap: 15, data: epochs.map(String), boundaryGap: false },
+			yAxis: { type: 'value', name: isZeroCost.value ? '代理分数' : '准确率(%)', nameLocation: 'end', nameGap: 15, scale: true },
 			series: [
 				{
-					name: '验证准确率',
+					name: metricName.value,
 					type: 'line',
 					smooth: true,
 					showSymbol: epochs.length <= 30,

@@ -447,6 +447,462 @@ MNASNET_PRESET_CATALOG = {
     "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
 }
 
+RANDOM_SEARCH_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "num_samples": 4,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "num_samples": 20,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "num_samples": 500,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 5 步(预热 1 + 采样 4), CPU 数分钟跑通 Random Search baseline",
+        "demo": "总 22 步(预热 2 + 采样 20), 小网络 CPU 可接受",
+        "paper": "总 525 步(预热 25 + 采样 500), 接近论文规模; GPU 推荐",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+LOCAL_SEARCH_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "num_iterations": 6,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "num_iterations": 30,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "num_iterations": 200,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 8 步(预热 1 + 初始化 1 + 迭代 6), CPU 数分钟跑通 Local Search",
+        "demo": "总 33 步(预热 2 + 初始化 1 + 迭代 30), 小网络 CPU 可接受",
+        "paper": "总 226 步(预热 25 + 初始化 1 + 迭代 200), GPU 推荐",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+GA_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "population_size": 4,
+            "num_generations": 4,
+            "tournament_size": 2,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "population_size": 10,
+            "num_generations": 20,
+            "tournament_size": 3,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "population_size": 50,
+            "num_generations": 100,
+            "tournament_size": 3,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 9 步(预热 1 + 种群 4 + 进化 4), CPU 数分钟跑通 GA 流程",
+        "demo": "总 32 步(预热 2 + 种群 10 + 进化 20), 小网络 CPU 可接受",
+        "paper": "总 175 步(预热 25 + 种群 50 + 进化 100), GPU 推荐",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+NSGA2_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "population_size": 6,
+            "num_generations": 3,
+            "tournament_size": 2,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "population_size": 20,
+            "num_generations": 30,
+            "tournament_size": 2,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "population_size": 100,
+            "num_generations": 100,
+            "tournament_size": 2,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 22 步(预热 1 + 种群 6 + 进化 3×6), CPU 数分钟跑通 NSGA-II 多目标流程",
+        "demo": "总 622 步(预热 2 + 种群 20 + 进化 30×20), 多目标搜索, GPU 推荐",
+        "paper": "总 10125 步(预热 25 + 种群 100 + 进化 100×100), 大规模多目标, GPU 必须",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+MOEAD_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "population_size": 6,
+            "num_generations": 3,
+            "neighborhood_size": 3,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "population_size": 20,
+            "num_generations": 30,
+            "neighborhood_size": 5,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "population_size": 100,
+            "num_generations": 100,
+            "neighborhood_size": 20,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 22 步(预热 1 + 种群 6 + 进化 3×6), CPU 数分钟跑通 MOEA/D 多目标流程",
+        "demo": "总 622 步(预热 2 + 种群 20 + 进化 30×20), 多目标搜索, GPU 推荐",
+        "paper": "总 10125 步(预热 25 + 种群 100 + 进化 100×100), 大规模多目标, GPU 必须",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+ZERO_COST_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "num_samples": 8,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "device": "cpu",
+        },
+        "demo": {
+            "num_samples": 32,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 64,
+            "device": "auto",
+        },
+        "paper": {
+            "num_samples": 256,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 128,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "8 个候选架构零成本打分, 无需训练, CPU 分钟级跑通",
+        "demo": "32 个候选架构零成本打分, 无需训练, CPU 可接受",
+        "paper": "256 个候选架构(16 通道/8 层), 无需训练; 代理分数排序后需重训验证真实性能",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+GP_BO_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "num_iterations": 4,
+            "candidate_pool_size": 32,
+            "xi": 0.01,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "num_iterations": 20,
+            "candidate_pool_size": 64,
+            "xi": 0.01,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "num_iterations": 100,
+            "candidate_pool_size": 256,
+            "xi": 0.01,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 5 步(预热 1 + BO 迭代 4), CPU 数分钟跑通 GP-BO 流程",
+        "demo": "总 22 步(预热 2 + BO 迭代 20), 小网络 CPU 可接受",
+        "paper": "总 125 步(预热 25 + BO 迭代 100), 接近论文 BO 预算; GPU 推荐",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+BANANAS_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "num_init": 4,
+            "num_iterations": 4,
+            "ensemble_size": 3,
+            "acq_pool_size": 32,
+            "mutation_prob": 0.5,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "num_init": 8,
+            "num_iterations": 12,
+            "ensemble_size": 3,
+            "acq_pool_size": 64,
+            "mutation_prob": 0.5,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "num_init": 32,
+            "num_iterations": 100,
+            "ensemble_size": 5,
+            "acq_pool_size": 256,
+            "mutation_prob": 0.5,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 9 步(预热 1 + 初始 4 + 采集 4), CPU 数分钟跑通 BANANAS 流程",
+        "demo": "总 22 步(预热 2 + 初始 8 + 采集 12), 小网络 CPU 可接受",
+        "paper": "总 157 步(预热 25 + 初始 32 + 采集 100), 接近论文评估预算; GPU 推荐",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
+NPENAS_PRESET_CATALOG = {
+    "labels": PRESET_LABELS,
+    "search": {
+        "quick": {
+            "warmup_epochs": 1,
+            "population_size": 4,
+            "num_generations": 4,
+            "ensemble_size": 3,
+            "tournament_size": 2,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 4,
+            "valid_max_batches": 2,
+            "device": "cpu",
+        },
+        "demo": {
+            "warmup_epochs": 2,
+            "population_size": 8,
+            "num_generations": 12,
+            "ensemble_size": 3,
+            "tournament_size": 3,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 8,
+            "layers": 4,
+            "batch_size": 32,
+            "max_batches": 8,
+            "valid_max_batches": 4,
+            "device": "auto",
+        },
+        "paper": {
+            "warmup_epochs": 25,
+            "population_size": 50,
+            "num_generations": 100,
+            "ensemble_size": 5,
+            "tournament_size": 3,
+            "crossover_prob": 0.5,
+            "mutation_prob": 0.3,
+            "init_channels": 16,
+            "layers": 8,
+            "batch_size": 96,
+            "max_batches": None,
+            "valid_max_batches": None,
+            "device": "auto",
+        },
+    },
+    "retrain": RSPS_PRESET_CATALOG["retrain"],
+    "search_hints": {
+        "quick": "总 9 步(预热 1 + 种群 4 + 进化 4), CPU 数分钟跑通 NPENAS 流程",
+        "demo": "总 22 步(预热 2 + 种群 8 + 进化 12), 小网络 CPU 可接受",
+        "paper": "总 175 步(预热 25 + 种群 50 + 进化 100), 接近论文规模; GPU 推荐",
+    },
+    "retrain_hints": RSPS_PRESET_CATALOG["retrain_hints"],
+    "notes": {"retrain_scale": RETRAIN_SCALE_NOTE},
+}
+
 _CODE_PRESET_CATALOGS = {
     "darts": DARTS_PRESET_CATALOG,
     "rsps": RSPS_PRESET_CATALOG,
@@ -456,6 +912,18 @@ _CODE_PRESET_CATALOGS = {
     "nasnet": NASNET_PRESET_CATALOG,
     "amoebanet": AMOEBANET_PRESET_CATALOG,
     "mnasnet": MNASNET_PRESET_CATALOG,
+    "random_search": RANDOM_SEARCH_PRESET_CATALOG,
+    "local_search": LOCAL_SEARCH_PRESET_CATALOG,
+    "genetic_algorithm": GA_PRESET_CATALOG,
+    "nsga2": NSGA2_PRESET_CATALOG,
+    "moead": MOEAD_PRESET_CATALOG,
+    "gp_bo": GP_BO_PRESET_CATALOG,
+    "bananas": BANANAS_PRESET_CATALOG,
+    "npenas": NPENAS_PRESET_CATALOG,
+    "synflow": ZERO_COST_PRESET_CATALOG,
+    "naswot": ZERO_COST_PRESET_CATALOG,
+    "snip": ZERO_COST_PRESET_CATALOG,
+    "grasp": ZERO_COST_PRESET_CATALOG,
 }
 
 SNAS_SEARCH_MATCH_KEYS = [
@@ -533,6 +1001,33 @@ def infer_search_preset(algorithm, params):
             "batch_size", "max_batches", "valid_max_batches",
         ]
         heavy_keys = ("num_episodes",)
+    elif caps.get("search_steps") == "num_samples":
+        match_keys = ["num_samples", "init_channels", "layers", "batch_size"]
+        heavy_keys = ("num_samples",)
+    elif caps.get("search_steps") == "warmup_plus_iterations":
+        match_keys = [
+            "warmup_epochs", "num_iterations", "init_channels", "layers",
+            "batch_size", "max_batches", "valid_max_batches",
+        ]
+        heavy_keys = ("num_iterations",)
+    elif caps.get("search_steps") == "warmup_plus_bo_iterations":
+        match_keys = [
+            "warmup_epochs", "num_iterations", "init_channels", "layers",
+            "batch_size", "max_batches", "valid_max_batches",
+        ]
+        heavy_keys = ("num_iterations",)
+    elif caps.get("search_steps") == "warmup_init_iterations":
+        match_keys = [
+            "warmup_epochs", "num_init", "num_iterations", "init_channels", "layers",
+            "batch_size", "max_batches", "valid_max_batches",
+        ]
+        heavy_keys = ("num_init", "num_iterations")
+    elif caps.get("search_steps") == "warmup_population_generations":
+        match_keys = [
+            "warmup_epochs", "population_size", "num_generations", "init_channels", "layers",
+            "batch_size", "max_batches", "valid_max_batches",
+        ]
+        heavy_keys = ("population_size", "num_generations")
     elif code == "snas":
         match_keys = SNAS_SEARCH_MATCH_KEYS
         heavy_keys = ("epochs",)

@@ -66,12 +66,14 @@
 							{{ bestTask.eval_acc != null ? `${bestTask.eval_acc}%` : '未重训' }}
 						</div>
 					</div>
-					<div>
-						<div style="color: var(--el-text-color-secondary)">搜索 acc</div>
-						<div style="font-size: 20px; font-weight: 700">
-							{{ bestTask.search_acc != null ? `${bestTask.search_acc}%` : '-' }}
-						</div>
+				<div>
+					<div style="color: var(--el-text-color-secondary)">
+						{{ isZeroCostTask(bestTask) ? '搜索代理分数' : '搜索 acc' }}
 					</div>
+					<div style="font-size: 20px; font-weight: 700">
+						{{ bestTask.search_acc != null ? `${bestTask.search_acc}${isZeroCostTask(bestTask) ? '' : '%'}` : '-' }}
+					</div>
+				</div>
 				</div>
 				<el-button type="primary" link @click="openTaskDetail(bestTask)">查看详情</el-button>
 			</div>
@@ -153,9 +155,12 @@
 						/>
 					</template>
 				</el-table-column>
-				<el-table-column label="搜索 acc" width="100" align="center">
-					<template #default="{ row }">{{ row.search_acc != null ? `${row.search_acc}%` : '-' }}</template>
-				</el-table-column>
+			<el-table-column label="搜索 acc" width="100" align="center">
+				<template #default="{ row }">
+					{{ row.search_acc != null ? `${row.search_acc}${isZeroCostTask(row) ? '' : '%'}` : '-' }}
+					<div v-if="isZeroCostTask(row) && row.search_acc != null" style="font-size: 11px; color: #909399">代理分数</div>
+				</template>
+			</el-table-column>
 				<el-table-column label="重训 acc" width="100" align="center">
 					<template #default="{ row }">{{ row.eval_acc != null ? `${row.eval_acc}%` : '未重训' }}</template>
 				</el-table-column>
@@ -179,6 +184,7 @@ import TaskPhaseProgress from '../shared/TaskPhaseProgress.vue';
 import { taskStatusLabel, taskStatusTagType } from '../shared/statusStyle';
 import { useNasTaskStream } from '../shared/useNasTaskStream';
 import { GetDashboardSummary, GetPlatformHealth, GetWorkerStatus } from '../task/api';
+import { isZeroCostTask } from '../task/sampleMetrics';
 import type { NasTask } from '../task/types';
 
 const router = useRouter();

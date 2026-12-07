@@ -1,14 +1,12 @@
 <template>
 	<template v-if="samplePoints.length">
-		<el-divider content-position="left">采样架构评估</el-divider>
-		<p class="sample-hint">
-			预热后的每个采样步随机生成一个架构, 用超网共享权重在验证集上估计精度; 柱越高表示该候选架构越好。点击柱子查看该步 genotype。
-		</p>
+		<el-divider content-position="left">{{ sectionTitle }}</el-divider>
+		<p class="sample-hint">{{ sectionHint }}</p>
 		<div ref="chartRef" style="height: 280px"></div>
 		<el-card v-if="selectedPoint" shadow="never" class="genotype-card">
 			<template #header>
 				<div class="genotype-head">
-					<span>采样 #{{ selectedPoint.sample }} · 验证准确率 {{ selectedPoint.val_acc }}%</span>
+					<span>{{ selectedPointLabel }} · {{ metricLabel }} {{ selectedPoint.val_acc }}{{ valueSuffix }}</span>
 					<el-tag v-if="selectedPoint.is_best" type="success" size="small">当前最优</el-tag>
 				</div>
 			</template>
@@ -24,20 +22,54 @@ import * as echarts from 'echarts';
 import {
 	extractSamplePoints,
 	formatGenotypeText,
+	labelSamplePoint,
+	resolveSampleSearchVizMode,
+	sampleMetricsHint,
+	sampleMetricsSectionTitle,
 	type SampleMetricPoint,
+	type SampleSearchVizMode,
 } from './sampleMetrics';
-
-const labelForPoint = (p: SampleMetricPoint) => {
-	if (p.phase === 'cycle') return `进化 ${p.sample}`;
-	if (p.phase === 'init') return `初始 ${p.sample}`;
-	return `采样 ${p.sample}`;
-};
+import type { AlgorithmCapabilities } from './capabilities';
 
 const props = defineProps<{
 	metrics: any[];
 	result?: any;
 	showSampleMetrics?: boolean;
+	vizMode?: SampleSearchVizMode;
+	algorithmCapabilities?: AlgorithmCapabilities | null;
+	algorithmCode?: string;
 }>();
+
+const effectiveVizMode = computed(
+	() =>
+		props.vizMode ??
+		resolveSampleSearchVizMode(props.algorithmCapabilities, props.algorithmCode),
+);
+
+const sectionTitle = computed(() => sampleMetricsSectionTitle(effectiveVizMode.value));
+const sectionHint = computed(() => sampleMetricsHint(effectiveVizMode.value));
+
+// 零成本代理展示的是代理分数而非精度, 不带百分号
+const isZeroCost = computed(() => effectiveVizMode.value === 'zero_cost');
+const metricLabel = computed(() => (isZeroCost.value ? '代理分数' : '验证准确率'));
+const valueSuffix = computed(() => (isZeroCost.value ? '' : '%'));
+
+const chartMeta = computed(() => {
+	const mode = effectiveVizMode.value;
+	if (mode === 'zero_cost') {
+		return { title: '各候选架构零成本代理分数', axis: '候选' };
+	}
+	if (mode === 'rl_controller') {
+		return { title: '各控制器步子架构验证准确率', axis: '控制器步' };
+	}
+	if (mode === 'rl_episode') {
+		return { title: '各 Episode 子架构验证准确率', axis: 'Episode' };
+	}
+	if (mode === 'evolution') {
+		return { title: '各进化候选架构验证准确率', axis: '候选' };
+	}
+	return { title: '各随机架构验证准确率', axis: '采样' };
+});
 
 const chartRef = ref<HTMLElement>();
 const selectedIndex = ref<number | null>(null);
@@ -55,6 +87,11 @@ const selectedPoint = computed(() => {
 
 const selectedGenotypeText = computed(() => formatGenotypeText(selectedPoint.value?.genotype));
 
+const selectedPointLabel = computed(() => {
+	const p = selectedPoint.value;
+	return p ? labelSamplePoint(p) : '';
+});
+
 const pickDefaultIndex = (points: SampleMetricPoint[]) => {
 	if (!points.length) return null;
 	const bestIdx = points.findIndex((p) => p.is_best);
@@ -71,11 +108,9 @@ const renderChart = () => {
 		});
 	}
 	const points = samplePoints.value;
-	const labels = points.map((p) => labelForPoint(p));
+	const labels = points.map((p) => labelSamplePoint(p));
 	const values = points.map((p) => p.val_acc);
-	const hasEvolution = points.some((p) => p.phase === 'cycle' || p.phase === 'init');
-	const chartTitle = hasEvolution ? '各进化候选架构验证准确率' : '各随机架构验证准确率';
-	const axisName = hasEvolution ? '候选' : '采样';
+	const { title: chartTitle, axis: axisName } = chartMeta.value;
 
 	chart.setOption(
 		{
@@ -86,15 +121,15 @@ const renderChart = () => {
 					const p = Array.isArray(params) ? params[0] : params;
 					const pt = points[p.dataIndex] as SampleMetricPoint;
 					const tag = pt.is_best ? ' (最优)' : '';
-					return `step ${pt.step}<br/>${labelForPoint(pt)}: ${pt.val_acc}%${tag}<br/>点击查看 genotype`;
+					return `step ${pt.step}<br/>${labelSamplePoint(pt)}: ${pt.val_acc}${valueSuffix.value}${tag}<br/>点击查看 genotype`;
 				},
 			},
-			grid: { left: 50, right: 48, top: 50, bottom: 40, containLabel: true },
-			xAxis: { type: 'category', name: axisName, nameLocation: 'end', nameGap: 8, data: labels },
-			yAxis: { type: 'value', name: '验证准确率(%)' },
+			grid: { left: 70, right: 80, top: 60, bottom: 40, containLabel: true },
+			xAxis: { type: 'category', name: axisName, nameLocation: 'end', nameGap: 20, data: labels },
+			yAxis: { type: 'value', name: isZeroCost.value ? '代理分数' : '验证准确率(%)', nameLocation: 'end', nameGap: 25, nameTextStyle: { padding: [0, 0, 0, -40] } },
 			series: [
 				{
-					name: '验证准确率',
+					name: metricLabel.value,
 					type: 'bar',
 					data: values.map((v, i) => ({
 						value: v,

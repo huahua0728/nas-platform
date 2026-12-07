@@ -37,10 +37,11 @@ def _train_warmup_epoch(train_queue, model, optimizer, criterion, device, rng, c
     for step, (input_tensor, target) in enumerate(train_queue):
         if max_batches and step >= max_batches:
             break
-        if callbacks and step % 5 == 0 and callbacks.is_cancelled():
-            raise TaskCancelled("任务已被取消")
-        if callbacks and step % 5 == 0 and hasattr(callbacks, "heartbeat"):
-            callbacks.heartbeat()
+        if callbacks:
+            if step % 5 == 0 and callbacks.is_cancelled():
+                raise TaskCancelled("任务已被取消")
+            if hasattr(callbacks, "heartbeat"):
+                callbacks.heartbeat()
 
         input_tensor = input_tensor.to(device)
         target = target.to(device)
@@ -71,8 +72,11 @@ def _infer_genotype(valid_queue, model, genotype, criterion, device, max_batches
         for step, (input_tensor, target) in enumerate(valid_queue):
             if max_batches and step >= max_batches:
                 break
-            if callbacks is not None and step % 5 == 0 and hasattr(callbacks, "heartbeat"):
-                callbacks.heartbeat()
+            if callbacks is not None:
+                if step % 5 == 0 and callbacks.is_cancelled():
+                    raise TaskCancelled("任务已被取消")
+                if hasattr(callbacks, "heartbeat"):
+                    callbacks.heartbeat()
             input_tensor = input_tensor.to(device)
             target = target.to(device)
             logits = forward_with_genotype(model, input_tensor, genotype)

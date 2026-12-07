@@ -180,6 +180,8 @@ def run_search(task, params, callbacks):
             valid_queue, model, genotype, criterion, device,
             max_batches=valid_max_batches, callbacks=callbacks,
         )
+        if hasattr(callbacks, "heartbeat"):
+            callbacks.heartbeat("正在统计子架构参数量/FLOPs...")
         stats = _measure_genotype_stats(
             genotype,
             init_channels=init_channels,

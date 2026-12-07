@@ -1,4 +1,5 @@
 import { computeParetoFrontier } from './pareto';
+import { isZeroCostResult } from './sampleMetrics';
 
 type CompareResultRow = {
 	id: number;
@@ -10,8 +11,12 @@ type CompareResultRow = {
 		eval_best_acc?: number | null;
 		params_m?: number | null;
 		flops_m?: number | null;
+		result_payload?: { score_name?: string } | null;
 	} | null;
 };
+
+/** 零成本代理任务的 best_acc 是代理分数(非精度), 不参与精度类结论 */
+const isZeroCost = (r: CompareResultRow) => isZeroCostResult(r.result);
 
 function pickBest<T extends CompareResultRow>(
 	rows: T[],
@@ -31,8 +36,9 @@ export function buildCompareConclusions(rows: CompareResultRow[]): string[] {
 	if (!rows.length) return [];
 	const lines: string[] = [];
 	const withRetrain = rows.filter((r) => r.result?.eval_best_acc != null);
-	const bestEval = pickBest(withRetrain.length ? withRetrain : rows, 'eval_best_acc', true);
-	const bestSearch = pickBest(rows, 'best_acc', true);
+	const accRows = rows.filter((r) => !isZeroCost(r));
+	const bestEval = pickBest(withRetrain.length ? withRetrain : accRows, 'eval_best_acc', true);
+	const bestSearch = pickBest(accRows, 'best_acc', true);
 	const lightest = pickBest(rows, 'params_m', false);
 	const efficient = pickBest(rows, 'flops_m', false);
 
@@ -54,12 +60,12 @@ export function buildCompareConclusions(rows: CompareResultRow[]): string[] {
 	}
 
 	const paretoInput = rows
-		.filter((r) => r.result && (r.result.eval_best_acc != null || r.result.best_acc != null))
+		.filter((r) => r.result && (r.result.eval_best_acc != null || (!isZeroCost(r) && r.result.best_acc != null)))
 		.map((r) => ({
 			id: r.id,
 			task_name: r.task_name,
 			eval_best_acc: r.result?.eval_best_acc,
-			best_acc: r.result?.best_acc,
+			best_acc: isZeroCost(r) ? null : r.result?.best_acc,
 			params_m: r.result?.params_m,
 			flops_m: r.result?.flops_m,
 		}));
@@ -90,5 +96,5 @@ export function buildCompareSummaryText(rows: CompareResultRow[]): string {
 			].join('\t');
 		})
 		.join('\n');
-	return `${header}\n【结论】\n${conclusions || '暂无'}\n\n【明细】\n任务\t算法\t数据集\t搜索acc\t重训acc\t参数量M\tFLOPsM\n${table}`;
+	return `${header}\n【结论】\n${conclusions || '暂无'}\n\n【明细】\n任务\t算法\t数据集\t搜索acc(零成本为代理分数)\t重训acc\t参数量M\tFLOPsM\n${table}`;
 }

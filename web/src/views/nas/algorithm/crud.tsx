@@ -140,9 +140,12 @@ export const createCrudOptions = function ({ crudExpose }: CreateCrudOptionsProp
 						data: [
 							{ value: 'differentiable', label: '可微分搜索', color: 'primary' },
 							{ value: 'evolutionary', label: '进化搜索', color: 'success' },
+							{ value: 'bayesian', label: '贝叶斯优化', color: 'primary' },
+							{ value: 'predictor', label: '预测器搜索', color: 'warning' },
 							{ value: 'one_shot', label: '一次性/超网', color: 'warning' },
 							{ value: 'reinforcement', label: '强化学习', color: 'danger' },
 							{ value: 'rl', label: '强化学习', color: 'danger' },
+							{ value: 'zero_cost', label: '零成本代理', color: 'info' },
 							{ value: 'other', label: '其他', color: 'info' },
 						],
 					}),

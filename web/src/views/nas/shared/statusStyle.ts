@@ -23,9 +23,12 @@ export function isActiveTaskStatus(status?: string): boolean {
 export const ALGORITHM_CATEGORY_LABELS: Record<string, string> = {
 	differentiable: '可微分搜索',
 	evolutionary: '进化搜索',
+	bayesian: '贝叶斯优化',
+	predictor: '预测器搜索',
 	one_shot: '一次性/超网',
 	reinforcement: '强化学习',
 	rl: '强化学习', // 历史误填兼容
+	zero_cost: '零成本代理',
 	other: '其他',
 };
 

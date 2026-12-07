@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 # 开发期快捷注册(可选); 生产以 DB entry 为准
 ALGORITHM_MODULES = {
     "darts": "nas.algorithms.darts.runner",
+    "pcdarts": "nas.algorithms.pcdarts.runner",
+    "drnas": "nas.algorithms.drnas.runner",
     "rsps": "nas.algorithms.rsps.runner",
     "re": "nas.algorithms.re.runner",
     "snas": "nas.algorithms.snas.runner",
@@ -17,6 +19,18 @@ ALGORITHM_MODULES = {
     "nasnet": "nas.algorithms.nasnet.runner",
     "amoebanet": "nas.algorithms.amoebanet.runner",
     "mnasnet": "nas.algorithms.mnasnet.runner",
+    "random_search": "nas.algorithms.random_search.runner",
+    "local_search": "nas.algorithms.local_search.runner",
+    "genetic_algorithm": "nas.algorithms.genetic_algorithm.runner",
+    "nsga2": "nas.algorithms.nsga2.runner",
+    "moead": "nas.algorithms.moead.runner",
+    "gp_bo": "nas.algorithms.gp_bo.runner",
+    "bananas": "nas.algorithms.bananas.runner",
+    "npenas": "nas.algorithms.npenas.runner",
+    "synflow": "nas.algorithms.synflow.runner",
+    "naswot": "nas.algorithms.naswot.runner",
+    "snip": "nas.algorithms.snip.runner",
+    "grasp": "nas.algorithms.grasp.runner",
 }
 
 # setuptools entry_points 组名: nas.algorithms

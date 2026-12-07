@@ -12,6 +12,8 @@ NAS 算法 Runner 契约(所有算法应遵循)
 
 TaskCallbacks 由平台提供, 算法 runner 实例化后传入训练函数。
 """
+import threading
+
 from django.db import close_old_connections
 from django.utils import timezone
 
@@ -39,6 +41,8 @@ class TaskCallbacks:
         self._last_cancel_check = 0.0
         self._tb_sink = None
         self._tb_checked = False
+        self._keepalive_stop = None
+        self._keepalive_thread = None
 
     def log(self, msg, *args):
         if self.task_logger:
@@ -63,8 +67,35 @@ class TaskCallbacks:
             self.log("TensorBoard 日志目录: %s", self._tb_sink.log_dir)
 
     def close(self):
+        self._stop_keepalive()
         if self._tb_sink:
             self._tb_sink.close()
+
+    def _start_keepalive(self, interval_sec=60):
+        if self._keepalive_thread and self._keepalive_thread.is_alive():
+            return
+        self._stop_keepalive()
+        self._keepalive_stop = threading.Event()
+
+        def _loop():
+            while not self._keepalive_stop.wait(interval_sec):
+                if self._cancel_cache:
+                    break
+                try:
+                    self.heartbeat()
+                except Exception:
+                    pass
+
+        self._keepalive_thread = threading.Thread(target=_loop, name=f"nas-hb-{self.task_id}", daemon=True)
+        self._keepalive_thread.start()
+
+    def _stop_keepalive(self):
+        if self._keepalive_stop:
+            self._keepalive_stop.set()
+        if self._keepalive_thread:
+            self._keepalive_thread.join(timeout=2)
+        self._keepalive_stop = None
+        self._keepalive_thread = None
 
     def on_epoch(self, epoch, metrics):
         close_old_connections()
@@ -102,6 +133,7 @@ class TaskCallbacks:
 
     def on_epoch_start(self, epoch):
         close_old_connections()
+        self._start_keepalive()
         NasTask.objects.filter(id=self.task_id, status="running").update(
             current_epoch=epoch, last_heartbeat_time=timezone.now()
         )

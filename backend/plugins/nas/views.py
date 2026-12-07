@@ -384,7 +384,8 @@ class NasTaskViewSet(CustomModelViewSet):
             result = getattr(task, "result", None)
             if result and result.eval_best_acc is not None:
                 return (2, float(result.eval_best_acc))
-            if result and result.best_acc is not None:
+            # 零成本代理分数(可达数千)不是精度, 不能参与最优任务评选
+            if result and result.best_acc is not None and not result.is_zero_cost_score:
                 return (1, float(result.best_acc))
             return (0, -1.0)
 

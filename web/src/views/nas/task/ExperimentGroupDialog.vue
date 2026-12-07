@@ -32,18 +32,24 @@
 				<el-descriptions-item v-if="summary.eval_acc" label="重训 test acc">
 					{{ summary.eval_acc.mean }} ± {{ summary.eval_acc.std }} (n={{ summary.eval_acc.n }})
 				</el-descriptions-item>
-				<el-descriptions-item v-if="summary.search_acc" label="搜索 val acc">
-					{{ summary.search_acc.mean }} ± {{ summary.search_acc.std }}
-				</el-descriptions-item>
+			<el-descriptions-item v-if="summary.search_acc" label="搜索 val acc">
+				{{ summary.search_acc.mean }} ± {{ summary.search_acc.std }}
+			</el-descriptions-item>
+			<el-descriptions-item v-else-if="summary.search_acc_is_proxy" label="搜索 val acc">
+				零成本代理分数(非精度), 不参与精度统计
+			</el-descriptions-item>
 			</el-descriptions>
 
 			<el-table v-if="summary.tasks?.length" :data="summary.tasks" border size="small" style="margin-top: 12px">
 				<el-table-column prop="task_name" label="任务" min-width="160" show-overflow-tooltip />
 				<el-table-column prop="seed" label="Seed" width="70" align="center" />
 				<el-table-column prop="status" label="状态" width="90" align="center" />
-				<el-table-column label="搜索 acc" width="100" align="center">
-					<template #default="{ row }">{{ row.search_acc ?? '-' }}</template>
-				</el-table-column>
+			<el-table-column label="搜索 acc" width="120" align="center">
+				<template #default="{ row }">
+					{{ row.search_acc ?? '-' }}
+					<span v-if="row.search_acc_is_proxy" style="color: #909399; font-size: 11px">(代理分数)</span>
+				</template>
+			</el-table-column>
 				<el-table-column label="重训 acc" width="100" align="center">
 					<template #default="{ row }">{{ row.eval_acc ?? '-' }}</template>
 				</el-table-column>
