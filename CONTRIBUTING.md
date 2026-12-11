@@ -46,6 +46,12 @@ PR 前请确保 NAS 相关测试通过。新增算法请补充 `backend/plugins/
 
 见 [docs/GOOD_FIRST_ISSUES.md](docs/GOOD_FIRST_ISSUES.md)。
 
+## 行为准则与安全
+
+- 参与社区请遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- 发现安全漏洞请**勿开公开 Issue**，按 [SECURITY.md](SECURITY.md) 私下报告
+- PR 请使用仓库自带的 PR 模板并完成自检清单
+
 ## License
 
 见 [docs/LICENSE-NOTES.md](docs/LICENSE-NOTES.md)。贡献即表示同意按仓库 License 授权。

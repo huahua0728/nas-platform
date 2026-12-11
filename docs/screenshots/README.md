@@ -22,4 +22,4 @@
 ![创建任务](docs/screenshots/01-create-task.gif)
 ```
 
-当前 README 使用占位说明；贡献者提交 PR 替换为真实文件即可（见 [GOOD_FIRST_ISSUES.md](../GOOD_FIRST_ISSUES.md)）。
+README 的「演示截图 / Screenshots」章节等待真实素材；贡献者提交 PR 添加文件并在 README 引用即可（见 [GOOD_FIRST_ISSUES.md](../GOOD_FIRST_ISSUES.md)）。
