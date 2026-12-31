@@ -1,6 +1,6 @@
 # Django-Vue3-Admin
 
-[![img](https://img.shields.io/badge/license-MIT-blue.svg)](https://gitee.com/liqianglog/django-vue-admin/blob/master/LICENSE)  [![img](https://img.shields.io/badge/python-%3E=3.7.x-green.svg)](https://python.org/)  [![PyPI - Django Version badge](https://img.shields.io/badge/django%20versions-3.2-blue)](https://docs.djangoproject.com/zh-hans/3.2/) [![img](https://img.shields.io/badge/node-%3E%3D%2012.0.0-brightgreen)](https://nodejs.org/zh-cn/) [![img](https://gitee.com/liqianglog/django-vue-admin/badge/star.svg?theme=dark)](https://gitee.com/liqianglog/django-vue-admin)
+[![img](https://img.shields.io/badge/license-MIT-blue.svg)](https://gitee.com/liqianglog/django-vue-admin/blob/master/LICENSE)  [![img](https://img.shields.io/badge/python-%3E%3D3.11-green.svg)](https://python.org/)  [![PyPI - Django Version badge](https://img.shields.io/badge/django%20versions-3.2-blue)](https://docs.djangoproject.com/zh-hans/3.2/) [![img](https://img.shields.io/badge/node-%3E%3D20.0-brightgreen)](https://nodejs.org/zh-cn/) [![img](https://gitee.com/liqianglog/django-vue-admin/badge/star.svg?theme=dark)](https://gitee.com/liqianglog/django-vue-admin)
 
 [预 览](https://demo.dvadmin.com) | [官网文档](https://www.django-vue-admin.com) | [群聊](https://qm.qq.com/cgi-bin/qm/qr?k=fOdnHhC8DJlRHGYSnyhoB8P5rgogA6Vs&jump_from=webapi) | [社区](https://bbs.django-vue-admin.com) | [插件市场](https://bbs.django-vue-admin.com/plugMarket.html) | [Github](https://github.com/liqianglog/django-vue-admin)
 
@@ -98,30 +98,25 @@ github地址：暂无
 
 ## 准备工作
 ~~~
-Python >= 3.8.0 (推荐3.8+版本)
-nodejs >= 14.0 (推荐最新)
+Python >= 3.11
+Node.js >= 20
+Yarn Classic 1.22.22
 Mysql >= 5.7.0 (可选，默认数据库sqlite3，推荐8.0版本)
 Redis(可选，最新版)
 ~~~
 
 ## 前端♝
 
+在仓库根目录运行 `make install-web` 安装前端依赖，再运行 `make dev-web` 启动前端。如需同时安装前后端依赖，可使用 `make install`。
+
+手动安装并启动前端时，请从仓库根目录执行以下命令。
+
 ```bash
-# 克隆项目
-git clone https://gitee.com/huge-dream/django-vue3-admin.git
-
-# 进入项目目录
 cd web
-
-# 安装依赖
-npm install --registry=https://registry.npm.taobao.org
-
-# 启动服务
-npm run dev
-# 浏览器访问 http://localhost:8080
-# .env.development 文件中可配置启动端口等参数
-# 构建生产环境
-# npm run build
+yarn install --frozen-lockfile --non-interactive
+yarn dev
+# 浏览器访问 http://localhost:8080，可在 .env 中设置 VITE_PORT
+# 构建生产版本可运行 yarn build
 ```
 
 

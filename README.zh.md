@@ -45,11 +45,15 @@
 
 ## 🏃 快速开始
 
-环境要求：Python >= 3.11 · Node.js >= 20 · Redis（可选，Celery 异步需要）· CUDA（可选，CPU 可跑 quick/demo 档）。默认数据库 SQLite3，可选 MySQL 8.0。
+本地开发需要 Python >= 3.11、Node.js >= 20 和 Yarn Classic 1.22.22。若尚未安装 Yarn，可运行 `npm install --global yarn@1.22.22`。
+
+在仓库根目录运行 `make install`，即可安装 Python 依赖和 `web/yarn.lock` 锁定的前端依赖。单独安装后端或前端依赖可分别运行 `make install-backend` 或 `make install-web`。
+
+默认数据库为 SQLite3，可选 MySQL 8.0。Redis（用于 Celery 异步任务）和 CUDA 均为可选项，CPU 可运行 `quick` 和 `demo` 档。
 
 ```bash
 cp .env.example .env                          # Docker 用户
-cd backend && cp conf/env.example.py conf/env.py && cd ..
+cp backend/conf/env.example.py backend/conf/env.py
 make install && make migrate && make init && make demo
 
 make dev-backend    # 终端 1  (:8000)

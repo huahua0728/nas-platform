@@ -33,9 +33,6 @@ jobs:
 
   frontend-build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,7 +40,7 @@ jobs:
           node-version: "20"
           cache: yarn
           cache-dependency-path: web/yarn.lock
-      - name: Install & build
-        run: |
-          yarn install --frozen-lockfile || yarn install
-          yarn build
+      - name: Install frontend dependencies
+        run: make install-web
+      - name: Build frontend
+        run: yarn --cwd web build
