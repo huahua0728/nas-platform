@@ -1,6 +1,6 @@
 # Django-Vue3-Admin
 
-[![img](https://img.shields.io/badge/license-MIT-blue.svg)](https://gitee.com/huge-dream/django-vue3-admin/blob/master/LICENSE)  [![img](https://img.shields.io/badge/python-%3E=3.7.x-green.svg)](https://python.org/)  [![PyPI - Django Version badge](https://img.shields.io/badge/django%20versions-3.2-blue)](https://docs.djangoproject.com/zh-hans/3.2/) [![img](https://img.shields.io/badge/node-%3E%3D%2012.0.0-brightgreen)](https://nodejs.org/zh-cn/) [![img](https://gitee.com/huge-dream/django-vue3-admin/badge/star.svg?theme=dark)](https://gitee.com/huge-dream/django-vue3-admin)
+[![img](https://img.shields.io/badge/license-MIT-blue.svg)](https://gitee.com/huge-dream/django-vue3-admin/blob/master/LICENSE)  [![img](https://img.shields.io/badge/python-%3E%3D3.11-green.svg)](https://python.org/)  [![PyPI - Django Version badge](https://img.shields.io/badge/django%20versions-3.2-blue)](https://docs.djangoproject.com/zh-hans/3.2/) [![img](https://img.shields.io/badge/node-%3E%3D20.0-brightgreen)](https://nodejs.org/zh-cn/) [![img](https://gitee.com/huge-dream/django-vue3-admin/badge/star.svg?theme=dark)](https://gitee.com/huge-dream/django-vue3-admin)
 
 [preview](https://demo.dvadmin.com) | [Official website document](https://www.django-vue-admin.com) | [qq group](https://qm.qq.com/cgi-bin/qm/qr?k=fOdnHhC8DJlRHGYSnyhoB8P5rgogA6Vs&jump_from=webapi) | [community](https://bbs.django-vue-admin.com) | [plugins market](https://bbs.django-vue-admin.com/plugMarket.html) | [Github](https://github.com/liqianglog/django-vue-admin)
 
@@ -66,30 +66,25 @@ github：no data
 ## before start project you need:
 
 ~~~
-Python >= 3.8.0 
-nodejs >= 14.0
+Python >= 3.11
+Node.js >= 20
+Yarn Classic 1.22.22
 Mysql >= 5.7.0 (Optional. The default database is sqlite3. 8.0 is recommended)
 Redis(Optional, the latest edition)
 ~~~
 
 ## frontend♝
 
+From the repository root, run `make install-web` and then `make dev-web`. Use `make install` to install both backend and frontend dependencies.
+
+To set up the frontend manually, start in the repository root and run the following commands.
+
 ```bash
-# clone code
-git clone https://gitee.com/huge-dream/django-vue3-admin.git
-
-# enter code dir
 cd web
-
-# install dependence
-npm install --registry=https://registry.npm.taobao.org
-
-# Start service
-npm run dev
-# Visit http://localhost:8080 in your browser
-# Parameters such as boot port can be configured in the #.env.development file
-# Build the production environment
-# npm run build
+yarn install --frozen-lockfile --non-interactive
+yarn dev
+# Visit http://localhost:8080 (VITE_PORT in .env)
+# Run yarn build for a production build
 ```
 
 ## backend💈

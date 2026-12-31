@@ -4,9 +4,13 @@
 
 ## 开发环境
 
+本地开发需要 Python >= 3.11、Node.js >= 20 和 Yarn Classic 1.22.22。若尚未安装 Yarn，可运行 `npm install --global yarn@1.22.22`。
+
+请在仓库根目录运行以下命令。`make install` 会安装前后端依赖，也可用 `make install-backend` 或 `make install-web` 分别安装。
+
 ```bash
 cp .env.example .env          # Docker 用户
-cd backend && cp conf/env.example.py conf/env.py
+cp backend/conf/env.example.py backend/conf/env.py
 make install && make migrate && make init && make demo
 make dev-backend                # 终端 1
 make dev-worker                 # 终端 2 (Redis 可用时)
@@ -36,6 +40,7 @@ PR 前请确保 NAS 相关测试通过。新增算法请补充 `backend/plugins/
 
 - 一个 PR 只做一件事（修 bug / 加算法 / 文档 分开提）
 - 提交信息用中文或英文均可，说明 **为什么** 改
+- 请在 `web/` 目录用 Yarn 修改前端依赖，并一起提交 `web/package.json` 和 `web/yarn.lock`。
 - 不要提交 `.env`、`conf/env.py`、数据库文件、训练产物
 
 ## 新算法接入

@@ -16,19 +16,22 @@ Screenshots: see [../screenshots/README.md](../screenshots/README.md)
 
 ## Requirements
 
-- Python >= 3.11 (3.9+ may work)
+- Python >= 3.11
 - Node.js >= 20
+- Yarn Classic 1.22.22 (install it with `npm install --global yarn@1.22.22` if needed)
 - Redis (optional; Celery async training)
 - CUDA (optional; CPU works with quick/demo presets)
 
 ## Local Setup
+
+Run `make install` from the repository root to install Python dependencies and the frontend dependencies pinned in `web/yarn.lock`. Use `make install-backend` or `make install-web` to install them separately.
 
 ```bash
 git clone <your-repo-url>
 cd <repo>
 
 cp .env.example .env                          # Docker users
-cd backend && cp conf/env.example.py conf/env.py && cd ..
+cp backend/conf/env.example.py backend/conf/env.py
 make install && make migrate && make init && make demo
 
 make dev-backend    # terminal 1 (:8000)
@@ -36,19 +39,25 @@ make dev-worker     # terminal 2 (required when Redis is up; solo pool)
 make dev-web        # terminal 3 (:8080)
 ```
 
-Or manually:
+For manual setup, start each terminal in the repository root.
 
 ```bash
+# Terminal 1
 cd backend
 cp conf/env.example.py conf/env.py
 pip3 install -r requirements.txt
 python3 manage.py migrate
 python3 manage.py init
 python3 manage.py nas_seed_demo   # optional DARTS/RSPS/SNAS/RE demo tasks with synthetic curves
-celery -A application worker -l info --pool=solo --concurrency=1   # if Redis is running
+python3 manage.py runserver 0.0.0.0:8000
 
-cd ../web
-yarn install
+# Terminal 2 (if Redis is running)
+cd backend
+celery -A application worker -l info --pool=solo --concurrency=1
+
+# Terminal 3
+cd web
+yarn install --frozen-lockfile --non-interactive
 yarn dev
 ```
 
@@ -84,5 +93,7 @@ tensorboard --logdir logs/nas/tensorboard   # when params.tensorboard=true
 See [../add-algorithm.md](../add-algorithm.md) (Chinese; English PRs welcome). Creating an algorithm in the UI auto-generates the runner scaffold; third-party packages can register via `entry_points` (`nas.algorithms`).
 
 ## Contributing
+
+When changing frontend dependencies, run Yarn in `web/` and commit `web/yarn.lock` alongside `web/package.json`.
 
 See [../../CONTRIBUTING.md](../../CONTRIBUTING.md).

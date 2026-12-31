@@ -45,11 +45,15 @@ Full catalog with papers, params and capabilities: [docs/algorithms.md](docs/alg
 
 ## 🏃 Quick Start
 
-Requirements: Python >= 3.11 · Node.js >= 20 · Redis (optional, for Celery) · CUDA (optional; CPU works with `quick`/`demo` presets). Default DB is SQLite3; MySQL 8.0 optional.
+Local development requires Python >= 3.11, Node.js >= 20 and Yarn Classic 1.22.22. If you need Yarn, run `npm install --global yarn@1.22.22`.
+
+Run `make install` from the repository root to install Python dependencies and the frontend dependencies pinned in `web/yarn.lock`. Use `make install-backend` or `make install-web` to install them separately.
+
+SQLite3 is the default database. MySQL 8.0, Redis (for Celery) and CUDA are optional. The `quick` and `demo` presets work on CPU.
 
 ```bash
 cp .env.example .env                          # Docker users
-cd backend && cp conf/env.example.py conf/env.py && cd ..
+cp backend/conf/env.example.py backend/conf/env.py
 make install && make migrate && make init && make demo
 
 make dev-backend    # terminal 1  (:8000)
